@@ -1,0 +1,6 @@
+enabled = true
+name = "Miku Dressing Room Interaction / 歌姬互动换装"
+description = "Press F8 in outfit preview to toggle interaction. / 换装预览中按 F8 开关互动。"
+version = "0.13.8"
+include = ["."]
+dll = ["MikuStage.dll"]
