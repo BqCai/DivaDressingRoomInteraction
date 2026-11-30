@@ -38,9 +38,11 @@ enum {
     EQUIPMENT_DRAW = 0x590810, BLUSH_ITEM = 8, ITEM_ALPHA = 0x98,
     ITEM_OBJECT = 0x10, ITEM_SKIN = 0x1f8,
     EQUIPMENT_BONE_COUNT = 0xc1, BONE_NODE_SIZE = 0x50, TORSO_ROOT = 7,
-    NECK_BASE = 10, HEAD_ROOT = 12,
+    NECK_BASE = 10, NECK_TOP = 11, HEAD_ROOT = 12,
     ACTOR_CHARACTER = 0x10, ACTOR_COSTUME = 0x14,
-    CHARACTER_MIKU = 0, CHARACTER_LUKA = 3, CHARACTER_HAKU = 5, CHARACTER_MEIKO = 7, CHARACTER_TETO = 9,
+    CHARACTER_MIKU = 0, CHARACTER_RIN = 1, CHARACTER_LEN = 2,
+    CHARACTER_LUKA = 3, CHARACTER_NERU = 4, CHARACTER_HAKU = 5,
+    CHARACTER_KAITO = 6, CHARACTER_MEIKO = 7, CHARACTER_SAKINE = 8, CHARACTER_TETO = 9,
     HEAD_SLOT = 1, OUTER_SLOT = 16, HAND_SLOT = 23,
     MESH_SIZE = 0x130, MESH_NAME = 0xf0, SUBMESH_SIZE = 0x78, MAX_MESHES = 72, MAX_BONES = 512
 };
@@ -91,6 +93,7 @@ static EquipmentCtrl equipment_draw;
 static uint8_t *image;
 static ID3D11Device *device;
 static ID3D11DeviceContext *context;
+static bool device_owned;
 static NativeTouchFrame request;
 enum { PART_FINGER, PART_HAND, PART_FOOT, PART_BREAST, PART_BELLY, PART_CHEST, PART_THIGH, PART_KNEE,
        PART_SHIN, PART_UPPER_ARM, PART_FOREARM, PART_NECK, PART_FACE_SOFT, PART_FACE_HARD, PART_SKULL,
@@ -122,6 +125,12 @@ static FILETIME poke_cfg_time;
 
 static bool hand_drawn, vr_hands_drawn;
 static const void *head_object,*head_skin;
+static struct {
+    const void *skin;
+    struct { TouchVec target; bool eyelid; } blink[MAX_BONES];
+    float lower_lid_y[2];
+    float mouth_center, mouth_width, lip_height;
+} face_rig;
 static wchar_t rig_path[MAX_PATH];
 static _Atomic(MikuOutfitCallback) outfit_callback;
 static struct {
@@ -328,31 +337,39 @@ static int bone_index(const char *const *names, int count, const char *name) {
     return -1;
 }
 
-static void head_matrix(Matrix *matrix, const TouchHeadMotion *motion, float weight) {
-    memcpy(matrix,identity,sizeof(Matrix));
-    bool custom=dot(motion->forward,motion->forward)>.5f && dot(motion->left,motion->left)>.5f;
-    TouchVec ax_z=custom?motion->forward:(TouchVec){0,0,1}, ax_x=custom?motion->left:(TouchVec){1,0,0};
-    TouchVec ax_y={0,1,0};
-    TouchVec angles=motion->torso_angles;
-    if (angles.z!=0.f) rotation_around(matrix,ax_z,motion->torso_pivot,angles.z);
-    if (angles.y!=0.f) rotation_around(matrix,ax_y,motion->torso_pivot,angles.y);
-    if (angles.x!=0.f) rotation_around(matrix,ax_x,motion->torso_pivot,angles.x);
-    if (weight==0.f) return;
-    /* shift is given in character axes (x left, y up, z forward) */
-    TouchVec shift=custom?add(add(scale(ax_x,motion->shift.x),scale(ax_y,motion->shift.y)),scale(ax_z,motion->shift.z)):motion->shift;
-    TouchVec slide=rotate(matrix,scale(shift,weight));
-    rotation_around(matrix,ax_z,motion->pivot,motion->roll*weight);
-    rotation_around(matrix,ax_y,motion->pivot,motion->yaw*weight);
-    rotation_around(matrix,ax_x,motion->pivot,motion->pitch*weight);
-    (*matrix)[0][3]+=slide.x;
-    (*matrix)[1][3]+=slide.y;
-    (*matrix)[2][3]+=slide.z;
+static void rotate_angles(Matrix *matrix, TouchVec pivot, TouchVec angles, TouchVec left, TouchVec forward) {
+    if (angles.z!=0.f) rotation_around(matrix,forward,pivot,angles.z);
+    if (angles.y!=0.f) rotation_around(matrix,(TouchVec){0,1,0},pivot,angles.y);
+    if (angles.x!=0.f) rotation_around(matrix,left,pivot,angles.x);
+}
+
+static void head_matrices(const TouchHeadMotion *motion, Matrix *body, Matrix *neck, Matrix *head) {
+    memcpy(body,identity,sizeof(Matrix));
+    bool oriented=dot(motion->forward,motion->forward)>.5f && dot(motion->left,motion->left)>.5f;
+    TouchVec left=oriented?motion->left:(TouchVec){1,0,0};
+    TouchVec forward=oriented?motion->forward:(TouchVec){0,0,1};
+    rotate_angles(body,motion->torso_pivot,motion->torso_angles,left,forward);
+
+    TouchVec angles={motion->pitch,motion->yaw,motion->roll};
+    TouchVec base_bend={angles.x*.38f,angles.y*.16f,angles.z*.42f};
+    memcpy(neck,body,sizeof(Matrix));
+    rotate_angles(neck,motion->neck_base,base_bend,left,forward);
+
+    // The upper neck and head share a joint. Both follow the same final transform.
+    memcpy(head,neck,sizeof(Matrix));
+    rotate_angles(head,motion->neck_top,sub(angles,base_bend),left,forward);
+    TouchVec shift=add(add(scale(left,motion->shift.x),(TouchVec){0,motion->shift.y,0}),
+                       scale(forward,motion->shift.z));
+    TouchVec slide=rotate(body,shift);
+    (*head)[0][3]+=slide.x;
+    (*head)[1][3]+=slide.y;
+    (*head)[2][3]+=slide.z;
 }
 
 TouchVec native_touch_head_direction(const TouchHeadMotion *motion, TouchVec direction) {
-    Matrix matrix;
-    head_matrix(&matrix,motion,1.f);
-    return rotate(&matrix,direction);
+    Matrix body, neck, head;
+    head_matrices(motion,&body,&neck,&head);
+    return rotate(&head,direction);
 }
 
 static const Matrix *equipment_matrix(const void *equipment, int joint) {
@@ -366,10 +383,21 @@ bool native_touch_uses_gentle_motion(const void *actor) {
     return character==CHARACTER_MEIKO || character==CHARACTER_HAKU || character==CHARACTER_TETO;
 }
 
-TouchVec native_touch_torso_pivot(const void *actor, TouchVec fallback) {
-    const Matrix *matrix=equipment_matrix(FIELD(void *,actor,ACTOR_EQUIPMENT),TORSO_ROOT);
-    if (!matrix || fabsf((*matrix)[1][3]-fallback.y)>.6f) return fallback;
-    return (TouchVec){(*matrix)[0][3],(*matrix)[1][3],(*matrix)[2][3]};
+static bool joint_origin(const void *equipment, int joint, TouchVec *origin) {
+    const Matrix *matrix=equipment_matrix(equipment,joint);
+    if (!matrix || (*matrix)[3][3]!=1.f) return false;
+    *origin=(TouchVec){(*matrix)[0][3],(*matrix)[1][3],(*matrix)[2][3]};
+    return isfinite(origin->x) && isfinite(origin->y) && isfinite(origin->z);
+}
+
+static bool read_head_joints(const void *equipment, TouchHeadMotion *motion) {
+    return joint_origin(equipment,TORSO_ROOT,&motion->torso_pivot) &&
+        joint_origin(equipment,NECK_BASE,&motion->neck_base) &&
+        joint_origin(equipment,NECK_TOP,&motion->neck_top);
+}
+
+bool native_touch_head_joints(const void *actor, TouchHeadMotion *motion) {
+    return actor && read_head_joints(FIELD(const void *,actor,ACTOR_EQUIPMENT),motion);
 }
 
 static const uint8_t *outfit_items(const void *actor) {
@@ -423,11 +451,16 @@ bool native_touch_skirt_detail(const void *actor, TouchVec *point) {
 
 static const wchar_t *settings_character(int character, bool legacy) {
     switch (character) {
-    case CHARACTER_MIKU: return legacy?L"\u521d\u97f3\u672a\u6765":L"Miku";
-    case CHARACTER_LUKA: return legacy?L"\u5de1\u97f3\u6d41\u6b4c":L"Luka";
+    case CHARACTER_MIKU: return legacy?L"初音未来":L"Miku";
+    case CHARACTER_RIN: return legacy?L"镜音铃":L"Rin";
+    case CHARACTER_LEN: return legacy?L"镜音连":L"Len";
+    case CHARACTER_LUKA: return legacy?L"巡音流歌":L"Luka";
+    case CHARACTER_NERU: return legacy?L"亚北音留":L"Neru";
+    case CHARACTER_HAKU: return legacy?L"弱音白":L"Haku";
+    case CHARACTER_KAITO: return L"KAITO";
     case CHARACTER_MEIKO: return L"MEIKO";
-    case CHARACTER_HAKU: return legacy?L"\u5f31\u97f3\u767d":L"Haku";
-    case CHARACTER_TETO: return legacy?L"\u91cd\u97f3\u8482\u7279":L"Teto";
+    case CHARACTER_SAKINE: return legacy?L"咲音メイコ":L"Sakine";
+    case CHARACTER_TETO: return legacy?L"重音蒂特":L"Teto";
     default: return NULL;
     }
 }
@@ -483,14 +516,13 @@ static bool in_bone_chain(const uint8_t *nodes, const uint8_t *bone, int root) {
 }
 
 static unsigned actor_ctrl_frame;
-static Matrix applied_body, applied_neck, applied_head;
+static Matrix applied_neck, applied_head;
 static bool applied_valid, applied_nonidentity;
 
 static void control_equipment(void *equipment) {
     ctrl_calls++;
     if (request.actor && equipment==FIELD(void *,request.actor,ACTOR_EQUIPMENT)) {
         actor_ctrl_frame=touch_frame_no;
-        memcpy(applied_body,identity,sizeof(Matrix));
         memcpy(applied_neck,identity,sizeof(Matrix));
         memcpy(applied_head,identity,sizeof(Matrix));
         applied_valid=true;
@@ -503,35 +535,19 @@ static void control_equipment(void *equipment) {
         fabsf(motion->pitch)+fabsf(motion->yaw)+fabsf(motion->roll)>.0018f;
     if (moving && request.actor && equipment==FIELD(void *,request.actor,ACTOR_EQUIPMENT)) {
         const uint8_t *nodes=FIELD(const uint8_t *,equipment,0);
-        if (nodes) {
-            if (swaying && native_touch_uses_gentle_motion(request.actor)) {
-                // Pin the sway to the root of this evaluation, which can differ from the preview frame.
-                const Matrix *root=equipment_matrix(equipment,TORSO_ROOT);
-                if (root && (*root)[3][3]==1.f && isfinite((*root)[0][3]) &&
-                    isfinite((*root)[1][3]) && isfinite((*root)[2][3])) {
-                    pose.torso_pivot=(TouchVec){(*root)[0][3],(*root)[1][3],(*root)[2][3]};
-                } else {
-                    pose.torso_angles=(TouchVec){0};
-                    swaying=false;
-                }
-            }
+        if (nodes && read_head_joints(equipment,&pose)) {
             Matrix body, neck, head;
-            head_matrix(&body,motion,0.f);
-            head_matrix(&neck,motion,.52f);
-            head_matrix(&head,motion,1.f);
-            if (request.actor && equipment==FIELD(void *,request.actor,ACTOR_EQUIPMENT)) {
-                if (swaying) memcpy(applied_body,body,sizeof(Matrix));
-                memcpy(applied_neck,neck,sizeof(Matrix));
-                memcpy(applied_head,head,sizeof(Matrix));
-                applied_nonidentity=true;
-            }
+            head_matrices(motion,&body,&neck,&head);
+            memcpy(applied_neck,neck,sizeof(Matrix));
+            memcpy(applied_head,head,sizeof(Matrix));
+            applied_nonidentity=true;
             Matrix *updated[2*EQUIPMENT_BONE_COUNT];
             int count=0;
             /* The engine evaluates the current outfit's hair and cloth after these parent matrices. */
             for (int i=0;i<EQUIPMENT_BONE_COUNT;i++) {
                 const uint8_t *bone=nodes+i*BONE_NODE_SIZE;
-                const Matrix *motion_matrix=in_bone_chain(nodes,bone,HEAD_ROOT)?&head:
-                    i>=NECK_BASE && i<HEAD_ROOT?&neck:swaying && in_bone_chain(nodes,bone,TORSO_ROOT)?&body:NULL;
+                const Matrix *motion_matrix=i==NECK_TOP || in_bone_chain(nodes,bone,HEAD_ROOT)?&head:
+                    i==NECK_BASE?&neck:swaying && in_bone_chain(nodes,bone,TORSO_ROOT)?&body:NULL;
                 if (!motion_matrix) continue;
                 Matrix *matrices[]={FIELD(Matrix *,bone,8),FIELD(Matrix *,bone,0x48)};
                 for (int j=0;j<2;j++) {
@@ -550,9 +566,9 @@ static void control_equipment(void *equipment) {
 }
 
 TouchVec native_touch_head_point(const TouchHeadMotion *motion, TouchVec point) {
-    Matrix matrix;
-    head_matrix(&matrix,motion,1.f);
-    return add(rotate(&matrix,point),(TouchVec){matrix[0][3],matrix[1][3],matrix[2][3]});
+    Matrix body, neck, head;
+    head_matrices(motion,&body,&neck,&head);
+    return add(rotate(&head,point),(TouchVec){head[0][3],head[1][3],head[2][3]});
 }
 
 static const char *const finger_names[DIGIT_COUNT][3]={
@@ -777,14 +793,17 @@ static bool build_hand(Matrix bones[MAX_BONES], const void *skin) {
     TouchVec up=unit(cross(back,right));
     bool crown=request.gesture==GESTURE_PET || request.gesture==GESTURE_GRIP;
     bool torso=request.gesture==GESTURE_TORSO_HOLD;
+    bool nose_pinch=request.gesture==GESTURE_NOSE_PINCH;
+    bool pinch=request.gesture==GESTURE_PINCH || nose_pinch;
     TouchVec aimed=unit(add(add(scale(right,lean),scale(up,.79f)),scale(back,-.18f)));
     TouchVec view_normal=back;
     if (crown || torso) {
         view_normal=unit(request.surface_normal);
         TouchVec along=request.hand_along;
         aimed=unit(sub(along,scale(view_normal,dot(along,view_normal))));
-    } else if (request.gesture==GESTURE_PINCH) {
-        view_normal=unit(add(back,scale(right,use_right?.56f:-.56f)));
+    } else if (pinch) {
+        float tilt=nose_pinch?.32f:.56f;
+        view_normal=unit(add(back,scale(right,use_right?tilt:-tilt)));
     } else if (request.gesture==GESTURE_POKE && request.body_poke && dot(request.surface_normal,request.surface_normal)>.5f) {
         /* body poke: the finger points into the skin at finger_angle (it lay along the screen
            before and went through curved skin), coming from where the hand would be on screen */
@@ -810,9 +829,9 @@ static bool build_hand(Matrix bones[MAX_BONES], const void *skin) {
     placed[3][3]=1.f;
 
     TouchVec tip=bind_origin(inverse+finger[INDEX][2]);
-    TouchVec pinch=add(add(add(palm,scale(forward,.071f)),scale(thumb_side,.030f)),scale(inward,.022f));
+    TouchVec pinch_point=add(add(add(palm,scale(forward,.071f)),scale(thumb_side,.030f)),scale(inward,.022f));
     TouchVec anchor=(crown || torso)?add(add(palm,scale(forward,torso?.052f:.045f)),scale(inward,torso?.019f:.008f))
-        :request.gesture==GESTURE_PINCH?pinch:add(tip,scale(forward,.013f));
+        :pinch?pinch_point:add(tip,scale(forward,.013f));
     translate(&placed,sub(request.hand_contact,rotate(&placed,anchor)));
     Matrix hidden={{.0001f,0,0,0},{0,.0001f,0,-80.f},{0,0,.0001f,0},{0,0,0,1}};
     const char *suffix=use_right?"_r_":"_l_";
@@ -829,10 +848,10 @@ static bool build_hand(Matrix bones[MAX_BONES], const void *skin) {
     } else {
         const float angles[]={.87f,1.08f,.51f};
         for (int i=MIDDLE;i<=PINKY;i++) curl_digit(bones,&placed,inverse,finger[i],across,angles);
-        if (request.gesture==GESTURE_PINCH) {
-            TouchVec gap=add(scale(thumb_side,.0031f),scale(inward,.0030f));
-            fit_digit(bones,&placed,inverse,finger[INDEX],sub(pinch,gap),unit(add(forward,scale(inward,.25f))),.011f);
-            fit_digit(bones,&placed,inverse,finger[THUMB],add(pinch,gap),scale(thumb_side,-1.f),.012f);
+        if (pinch) {
+            TouchVec gap=add(scale(thumb_side,nose_pinch?.005f:.0031f),scale(inward,.0030f));
+            fit_digit(bones,&placed,inverse,finger[INDEX],sub(pinch_point,gap),unit(add(forward,scale(inward,.25f))),.011f);
+            fit_digit(bones,&placed,inverse,finger[THUMB],add(pinch_point,gap),scale(thumb_side,-1.f),.012f);
         } else {
             const float tuck[]={.31f,.67f,.31f};
             curl_digit(bones,&placed,inverse,finger[THUMB],across,tuck);
@@ -849,52 +868,111 @@ static float clamp(float x,float lo,float hi) {
     return fminf(hi,fmaxf(lo,x));
 }
 
-typedef struct {const char *kind; float x,y,z;} BlinkJoint;
+typedef struct { float pat_eye, pat_mouth, smile, purse, wink, brow; } FaceResponse;
+
+static const FaceResponse face_responses[]={
+    [CHARACTER_MIKU]  ={.99f,1.00f,1.00f,.96f,.95f,.96f},
+    [CHARACTER_RIN]   ={.90f,.66f,.73f,.80f,.79f,.72f},
+    [CHARACTER_LEN]   ={.86f,.51f,.62f,.74f,.73f,.59f},
+    [CHARACTER_LUKA]  ={.89f,.52f,.63f,.79f,.72f,.63f},
+    [CHARACTER_NERU]  ={.91f,.64f,.70f,.78f,.78f,.70f},
+    [CHARACTER_HAKU]  ={.84f,.39f,.48f,.63f,.58f,.50f},
+    [CHARACTER_KAITO] ={.87f,.45f,.58f,.70f,.68f,.55f},
+    [CHARACTER_MEIKO] ={.88f,.43f,.51f,.65f,.59f,.54f},
+    [CHARACTER_SAKINE]={.92f,.63f,.72f,.80f,.78f,.69f},
+    [CHARACTER_TETO]  ={.90f,.48f,.55f,.66f,.62f,.57f}
+};
+
+static void set_blink_target(const Matrix *inverse, int index, TouchVec offset) {
+    if (index<0) return;
+    face_rig.blink[index].target=add(bind_origin(inverse+index),offset);
+    face_rig.blink[index].eyelid=true;
+}
+
+static void calibrate_face(const void *skin, const char *const *names, const Matrix *inverse, int count) {
+    memset(&face_rig,0,sizeof(face_rig));
+    face_rig.skin=skin;
+    for (int side=0;side<2;side++) {
+        char eye=side?'r':'l';
+        for (int i=0;i<3;i++) {
+            char name[32];
+            snprintf(name,sizeof(name),"tl_mabu_%c_u_%c_wj",eye,'a'+i);
+            int upper=bone_index(names,count,name);
+            snprintf(name,sizeof(name),"tl_mabu_%c_d_%c_wj",eye,'a'+i);
+            int lower=bone_index(names,count,name);
+            if (upper<0 || lower<0) continue;
+            TouchVec lower_lid=bind_origin(inverse+lower);
+            TouchVec gap=sub(lower_lid,bind_origin(inverse+upper));
+            if (!(gap.y<-.002f && gap.y>-.07f) || !isfinite(gap.x) || !isfinite(gap.z)) continue;
+            float *floor=face_rig.lower_lid_y+(lower_lid.x>0.f);
+            *floor=*floor?fminf(*floor,lower_lid.y):lower_lid.y;
+            /* Slight overlap covers the edge of the iris between weighted lid vertices. */
+            gap.x=clamp(gap.x,-.010f,.010f)*.65f;
+            gap.z=clamp(gap.z,-.015f,.015f)*.70f;
+            TouchVec upper_delta=scale(gap,.79f);
+            set_blink_target(inverse,upper,upper_delta);
+            set_blink_target(inverse,lower,scale(gap,-.26f));
+            if (i<2) {
+                snprintf(name,sizeof(name),"tl_eyelid_%c_%c_wj",eye,'a'+i);
+                set_blink_target(inverse,bone_index(names,count,name),scale(upper_delta,i==0?.60f:1.f));
+            }
+            if (i==1) {
+                snprintf(name,sizeof(name),"tl_eyelashes_%c_wj",eye);
+                set_blink_target(inverse,bone_index(names,count,name),upper_delta);
+            }
+        }
+    }
+    int left=bone_index(names,count,"tl_kuti_l_wj"), right=bone_index(names,count,"tl_kuti_r_wj");
+    int upper=bone_index(names,count,"tl_kuti_u_wj"), lower=bone_index(names,count,"tl_kuti_d_wj");
+    if (left>=0 && right>=0) {
+        float x1=bind_origin(inverse+left).x, x2=bind_origin(inverse+right).x;
+        float width=fabsf(x1-x2);
+        if (width>.009f && width<.075f) {
+            face_rig.mouth_width=width;
+            face_rig.mouth_center=(x1+x2)*.5f;
+        }
+    }
+    if (upper>=0 && lower>=0) {
+        float height=bind_origin(inverse+upper).y-bind_origin(inverse+lower).y;
+        if (height>.002f && height<.028f) face_rig.lip_height=clamp(height,.0045f,.013f);
+    }
+}
 
 static void react_face(Matrix *output,const Matrix *base,const Matrix *original,const Matrix *inverse,
-                       const char *name,float side) {
-    static const BlinkJoint closed[]={
-        {"eyelashes",.0004f,-.0299f,.0010f}, {"eyelid_a",0,-.0053f,0},
-        {"eyelid_b",-.0025f,-.0323f,0}, {"mabu_d_a",.0063f,.0053f,.0020f},
-        {"mabu_d_b",.0006f,.0133f,.0007f}, {"mabu_d_c",-.0063f,.0023f,.0085f},
-        {"mabu_u_a",-.0024f,-.0090f,0}, {"mabu_u_b",.0004f,-.0299f,.0010f},
-        {"mabu_u_c",-.0019f,-.0117f,0}
-    };
-    char kind[24]={0};
-    if (starts(name,"tl_eyelashes_")) strcpy(kind,"eyelashes");
-    else if (starts(name,"tl_eyelid_") && strlen(name)>13) {
-        strcpy(kind,"eyelid_a"); kind[7]=name[12];
-    } else if (starts(name,"tl_mabu_") && strlen(name)>12) {
-        strcpy(kind,"mabu_d_a"); kind[5]=name[10]; kind[7]=name[12];
-    }
-
-    float blink=clamp(fmaxf(request.squint,request.comfort*1.06f)+fmaxf(0.f,request.wink*side),0.f,1.f);
-    for (int i=0;i<(int)(sizeof(closed)/sizeof(closed[0]));i++) {
-        if (strcmp(kind,closed[i].kind)!=0 || blink<.005f) continue;
-        TouchVec bind=bind_origin(inverse);
-        TouchVec dst=add(rotate(base,add(bind,(TouchVec){closed[i].x*side,closed[i].y,closed[i].z})),
+                       const char *name,int joint,const FaceResponse *response) {
+    float side=strstr(name,"_r_")?-1.f:strstr(name,"_l_")?1.f:0.f;
+    float wink=fmaxf(0.f,request.wink*side);
+    TouchVec delta;
+    if (face_rig.blink[joint].eyelid) {
+        float comfort=clamp(request.comfort,0.f,1.f);
+        float pat=comfort*(response->pat_eye+(1.f-response->pat_eye)*comfort);
+        float blink=clamp(fmaxf(request.squint,fmaxf(pat,wink*response->wink)),0.f,1.f);
+        if (blink<.005f) return;
+        TouchVec dst=add(rotate(base,face_rig.blink[joint].target),
                          (TouchVec){(*base)[0][3],(*base)[1][3],(*base)[2][3]});
-        TouchVec src=add(rotate(original,bind),
+        TouchVec src=add(rotate(original,bind_origin(inverse)),
                          (TouchVec){(*original)[0][3],(*original)[1][3],(*original)[2][3]});
-        TouchVec shift=scale(sub(dst,src),blink);
-        (*output)[0][3]+=shift.x; (*output)[1][3]+=shift.y; (*output)[2][3]+=shift.z;
-        return;
+        delta=scale(sub(dst,src),blink);
+    } else {
+        TouchVec local;
+        float purse=request.purse*response->purse;
+        if (starts(name,"tl_kuti_")) {
+            if (!face_rig.mouth_width || !face_rig.lip_height) return;
+            float x=bind_origin(inverse).x-face_rig.mouth_center;
+            float edge=clamp((fabsf(x)/face_rig.mouth_width-.13f)/.38f,0.f,1.f);
+            float opening=starts(name,"tl_kuti_u")?.31f:starts(name,"tl_kuti_d")?-.48f:0.f;
+            float smile=request.smile*response->smile, comfort=request.comfort*response->pat_mouth;
+            local.x=x*(smile*.21f-purse*.49f+comfort*.065f*edge);
+            local.y=face_rig.lip_height*(smile*(.20f+edge*.51f)+purse*(opening*(1.f-edge)-edge*.55f)
+                +comfort*(edge*edge*.46f+opening*.16f*(1.f-edge)));
+            local.z=face_rig.mouth_width*purse*(.42f-edge*.27f);
+        } else if (starts(name,"tl_mayu_")) {
+            float edge=clamp((fabsf(bind_origin(inverse).x)-.026f)/.044f,0.f,1.f);
+            local=(TouchVec){0,request.brow*response->brow*(wink>0.f?.0021f:.0067f)-purse*.0015f,0};
+            local.y+=response->brow*(request.comfort*(.0012f-.0027f*edge)+request.shyness*(.0029f-.0040f*edge));
+        } else return;
+        delta=rotate(base,local);
     }
-    TouchVec local={0};
-    if (starts(name,"tl_kuti_")) {
-        TouchVec bind=bind_origin(inverse);
-        const float edge=clamp((fabsf(bind.x)-.004f)/.012f,0.f,1.f);
-        const float opening=starts(name,"tl_kuti_u")?.0024f:starts(name,"tl_kuti_d")?-.0036f:0.f;
-        local.x=bind.x*(request.smile*.21f-request.purse*.49f+request.comfort*.065f*edge);
-        local.y=request.smile*(.0016f+edge*.0041f)+request.purse*(opening*(1.f-edge)-edge*.0044f)
-            +request.comfort*(edge*edge*.004f+opening*.25f*(1.f-edge));
-        local.z=request.purse*(.0134f-edge*.0086f);
-    } else if (starts(name,"tl_mayu_")) {
-        float edge=clamp((fabsf(bind_origin(inverse).x)-.026f)/.044f,0.f,1.f);
-        local.y=request.brow*(side*request.wink>0.f?.0021f:.0067f)-request.purse*.0015f;
-        local.y+=request.comfort*(.0012f-.0027f*edge)+request.shyness*(.0029f-.0040f*edge);
-    }
-    TouchVec delta=rotate(base,local);
     (*output)[0][3]+=delta.x; (*output)[1][3]+=delta.y; (*output)[2][3]+=delta.z;
 }
 
@@ -904,16 +982,19 @@ static const Matrix *react_pose(Matrix output[MAX_BONES],const Matrix *bones,con
     const char *const *names=FIELD(const char *const *,skin,0x10);
     const Matrix *inverse=FIELD(const Matrix *,skin,8);
     if (n<1 || n>MAX_BONES || !names || !inverse) return bones;
+    if (face_rig.skin!=skin) calibrate_face(skin,names,inverse,n);
     if (request.smile+request.purse+request.squint+fabsf(request.wink)+request.brow+
         request.comfort+request.shyness<=.008f) return bones;
     int head_bone=bone_index(names,n,"j_kao_wj");
     if (head_bone<0) return bones;
+    unsigned character=(unsigned)FIELD(int,request.actor,ACTOR_CHARACTER);
+    const FaceResponse *response=face_responses+(character<sizeof(face_responses)/sizeof(*face_responses)?
+        character:CHARACTER_HAKU);
     memcpy(output,bones,n*sizeof(Matrix));
     for (int i=0;i<n;i++) {
         const char *name=names[i];
         if (!name) continue;
-        float side=strstr(name,"_r_")?-1.f:strstr(name,"_l_")?1.f:0.f;
-        react_face(output+i,bones+head_bone,bones+i,inverse+i,name,side);
+        react_face(output+i,bones+head_bone,bones+i,inverse+i,name,i,response);
     }
     return output;
 }
@@ -1630,6 +1711,7 @@ static void resolve_preview(void) {
     if (head_object && settings_character(identity.character,false)) object=resolve_item(items,OUTER_SLOT,&skin);
     if (object==outfit.object && skin==outfit.skin && request.actor==outfit.actor &&
         same_outfit(&identity,&outfit.identity)) return;
+    face_rig.skin=NULL;
     memset(&outfit,0,sizeof(outfit));
     memset(&skirt,0,sizeof(skirt));
     outfit.actor=request.actor;
@@ -1696,7 +1778,7 @@ static void probe_hex(const char *what, const void *p, int bytes) {
         mis_diag("probe %s +%03x: %s",what,o*4,line);
     }
 }
-static void probe_mesh(const void *object, const VertexBuffer *vertices, const void *indices, int mi, int vertex) {
+static void __attribute__((unused)) probe_mesh(const void *object, const VertexBuffer *vertices, const void *indices, int mi, int vertex) {
     static const void *done[16]; static int done_n;
     const uint8_t *mesh=FIELD(const uint8_t *,object,0x20)+mi*MESH_SIZE;
     for (int i=0;i<done_n;i++) if (done[i]==mesh) return;
@@ -1900,7 +1982,7 @@ static void probe_qwords(const char *what, const void *p, int bytes) {
             str?"  str=":"",str?str:"");
     }
 }
-static void probe_skin_ex(const void *skin) {
+static void __attribute__((unused)) probe_skin_ex(const void *skin) {
     static const void *done[32]; static int nd;
     for (int i=0;i<nd;i++) if (done[i]==skin) return;
     if (nd<32) done[nd++]=skin;
@@ -3376,7 +3458,6 @@ static const char *const rob_check_name[ROB_CHECK]={"j_kata_l_wj_cu","j_ude_l_wj
     "j_momo_l_wj","j_sune_l_wj","kl_asi_l_wj_co","j_momo_r_wj","j_sune_r_wj","kl_asi_r_wj_co","kl_kosi_etc_wj","kl_mune_b_wj","j_kao_wj"};
 static TouchVec skin_check_pos[ROB_CHECK]; static unsigned skin_check_frame[ROB_CHECK];
 static const void *rob_equipment; static int rob_index[ROB_CHECK]; static int rob_state;   /* 0 unknown, 1 ok, -1 other space */
-static int rob_agree, rob_disagree;
 static void rob_joints(void) {
     /* node +0 is not a name, so the joints are identified by position: a skinned joint (j_momo,
        j_sune, j_kata, ...) sits exactly on its motion node. A joint no costume skin carries (the
@@ -3894,10 +3975,11 @@ static const Matrix *skeleton_bones(const void *object, const Matrix *bones, con
     if ((i==n && !any_near && !any_cloth && !bodyg) || chain_pose_used>=CHAIN_POSE_SLOTS) return bones;
     Matrix delta_head, delta_neck;
     if (frozen) {
-        Matrix now, inv;
+        Matrix now_body, now_neck, now_head, inv;
         const Matrix *ah=applied_valid?&applied_head:&identity, *an=applied_valid?&applied_neck:&identity;
-        head_matrix(&now,motion,1.f);  rigid_inverse(&inv,ah); multiply(&delta_head,&now,&inv);
-        head_matrix(&now,motion,.52f); rigid_inverse(&inv,an); multiply(&delta_neck,&now,&inv);
+        head_matrices(motion,&now_body,&now_neck,&now_head);
+        rigid_inverse(&inv,ah); multiply(&delta_head,&now_head,&inv);
+        rigid_inverse(&inv,an); multiply(&delta_neck,&now_neck,&inv);
     }
     Matrix *pose=chain_pose[pose_buffer][chain_pose_used++];
     memcpy(pose,bones,n*sizeof(Matrix));
@@ -4033,12 +4115,12 @@ static void submit_touch(void *object, const Matrix *transform, const VertexBuff
             }
             if (!apply && skeleton_frozen()) {
                 const TouchHeadMotion *m=&request.head;
-                TouchVec d=sub(origin,m->pivot);
+                TouchVec d=sub(origin,m->neck_top);
                 if (dot(d,d)<.28f*.28f && fabsf(m->pitch)+fabsf(m->yaw)+fabsf(m->roll)+sqrtf(dot(m->shift,m->shift))>.002f) {
-                    Matrix now, inv;
-                    head_matrix(&now,m,1.f);
+                    Matrix body, neck, head, inv;
+                    head_matrices(m,&body,&neck,&head);
                     rigid_inverse(&inv,applied_valid?&applied_head:&identity);
-                    multiply(&delta,&now,&inv);
+                    multiply(&delta,&head,&inv);
                     apply=&delta;
                 }
             }
@@ -4185,20 +4267,27 @@ static void deform_face(void) {
     memcpy(face.deformed,face.original,face.bytes);
     float side=request.cheek ? 1.f : -1.f;
     TouchVec center={side*.044f+request.contact_x,1.407f+request.contact_y,.034f};
-    TouchVec delta={request.drag_x,request.drag_y,request.gesture==GESTURE_POKE ? -.013f : .0018f};
+    bool poke=request.gesture==GESTURE_POKE;
+    TouchVec delta=poke?(TouchVec){0.f,0.f,-.013f}:(TouchVec){request.drag_x,request.drag_y,.0013f};
     delta=scale(delta,request.pressure);
-    if (request.gesture==GESTURE_POKE) delta.x=delta.y=0.f;
+    float lid_y=face_rig.skin==head_skin?face_rig.lower_lid_y[request.cheek]:0.f;
+    if (lid_y<1.30f || lid_y>1.56f) lid_y=1.431f;
+    float fade_top=lid_y-.002f, fade_width=.025f;
+    TouchVec axes=poke?(TouchVec){.023f,.023f,.033f}:(TouchVec){.035f,.028f,.044f};
     UINT changed=0;
     for (UINT i=0;i<face.count;i++) {
         float *v=(float *)(face.deformed+i*face.stride);
         TouchVec p={v[0],v[1],v[2]}, diff=sub(p,center);
-        TouchVec axes = request.gesture==GESTURE_POKE ? (TouchVec){.023f,.023f,.033f} : (TouchVec){.035f,.028f,.044f};
         TouchVec g={diff.x/(axes.x*axes.x),diff.y/(axes.y*axes.y),diff.z/(axes.z*axes.z)};
         float strength=1.f-dot(diff,g);
         if (strength<=0.f) continue;
-        p=add(p,scale(delta,strength*strength));
+        float eye_clearance=poke?1.f:clamp((fade_top-p.y)/fade_width,0.f,1.f);
+        if (eye_clearance<=0.f) continue;
+        float eye_weight=smooth(eye_clearance), weight=strength*strength;
+        p=add(p,scale(delta,weight*eye_weight));
         TouchVec n={v[3],v[4],v[5]};
-        g=scale(g,-4.f*strength);
+        g=scale(g,-4.f*strength*eye_weight);
+        g.y-=weight*6.f*eye_clearance*(1.f-eye_clearance)/fade_width;
         float denominator=fmaxf(.35f,1.f+dot(g,delta));
         n=unit(sub(n,scale(g,dot(n,delta)/denominator)));
         v[0]=p.x; v[1]=p.y; v[2]=p.z;
@@ -4256,8 +4345,28 @@ bool native_touch_init(uint8_t *game, const wchar_t *config_path) {
 }
 
 void native_touch_device(void *new_device, void *new_context) {
-    device=new_device;
-    context=new_context;
+    // The loader can call D3DInit again for another swap chain and hand over a device the
+    // game has already released; that pointer must never be released here. It is only used
+    // as a fallback until the live swap chain has been seen.
+    if (!device_owned) {
+        device=new_device;
+        context=new_context;
+    }
+}
+
+void native_touch_swapchain(void *chain) {
+    static void *cached;
+    if (!chain || chain==cached) return;
+    ID3D11Device *next=NULL;
+    if (FAILED(IDXGISwapChain_GetDevice((IDXGISwapChain *)chain,&IID_ID3D11Device,(void **)&next)) || !next) return;
+    ID3D11DeviceContext *next_context=NULL;
+    ID3D11Device_GetImmediateContext(next,&next_context);
+    if (!next_context) { DROP(next); return; }
+    if (device_owned) { DROP(device); DROP(context); }
+    device=next;
+    context=next_context;
+    device_owned=true;
+    cached=chain;
 }
 
 void native_touch_frame(const NativeTouchFrame *frame) {
@@ -4328,6 +4437,7 @@ void native_touch_frame(const NativeTouchFrame *frame) {
         clear_blush();
         head_object=NULL;
         head_skin=NULL;
+        face_rig.skin=NULL;
         memset(&outfit,0,sizeof(outfit));
         memset(&skirt,0,sizeof(skirt));
         dispatch_outfit_event();
@@ -4345,12 +4455,6 @@ void native_touch_frame(const NativeTouchFrame *frame) {
         pick_state.sw=0.f; pick_state.sb=pick_state.sbn=pick_state.swp=pick_state.swn=(TouchVec){0,0,0}; pick_state.exact=false; }
     if (poke_patch.received && (poke_patch.object!=request.poke_object || (int)poke_patch.mesh!=request.poke_mesh) &&
         request.poke_object) release_mesh_patch(&poke_patch);
-    if (native_touch_uses_gentle_motion(request.actor)) {
-        request.smile*=.48f;
-        request.purse*=.65f;
-        request.wink*=.56f;
-        request.brow*=.60f;
-    }
     update_blush();
     if (request.actor) {
         resolve_preview();

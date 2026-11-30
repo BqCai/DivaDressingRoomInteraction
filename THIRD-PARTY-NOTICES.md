@@ -17,6 +17,7 @@ Miku Dressing Room Interaction is an independent fan mod, unaffiliated with or e
 | Project / 项目 | Use and license / 用途与许可 |
 | --- | --- |
 | **MinHook 1.3.4**, Tsuda Kageyu and contributors / 及贡献者 | Included in source and linked into the plugin. The full BSD notices, including Vyacheslav Patkov's HDE notices, are in [LICENSE.txt](source/vendor/minhook/LICENSE.txt). 源码随附并链接进插件，包含 HDE 的原始版权及 BSD 许可声明。 [Upstream / 上游](https://github.com/TsudaKageyu/minhook/tree/v1.3.4) |
+| **Zaknafein-rgb** | PV and VR interaction contributed through the MIT-licensed fork. FreeCamVR is installed separately from the contributor’s [prerelease](https://github.com/Zaknafein-rgb/DivaDressingRoomInteraction/releases/tag/Timestop_Interaction). PV 与 VR 互动来自 MIT 授权的分支贡献。FreeCamVR 由其作者单独提供。 |
 | **DivaModLoader**, Skyth and contributors / 及贡献者 | Plugin loader, obtained separately. 游戏插件加载器，由玩家另行安装。 [Upstream / 上游](https://github.com/blueskythlikesclouds/DivaModLoader) |
 | **MMPlusMods**, korenkonder and contributors / 及贡献者 | Reference for game character structures. 游戏角色数据结构参考。 [Upstream / 上游](https://github.com/korenkonder/MMPlusMods) |
 | **Blender** | Model and rig inspection during development. 用于开发期间检查模型和骨架。 [Project / 项目](https://www.blender.org/) |

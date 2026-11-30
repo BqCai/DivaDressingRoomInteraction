@@ -16,8 +16,10 @@ typedef struct {
     void *detail;
     float detail_aspect;
     TouchGesture gesture;
+    const wchar_t *const *pose_label;
     bool marker, help, torso_help, skirt_help;
     unsigned affinity;
+    bool affinity_lost, pv;
     TouchHeart hearts[TOUCH_HEART_COUNT];
 } TouchOverlay;
 

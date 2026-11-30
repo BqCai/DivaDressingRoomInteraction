@@ -1,22 +1,17 @@
-# Timestop & Interaction（时停 & 互动）
+# 歌姬互动换装与 PV 互动 0.16.0
 
-**[歌姬互动换装](https://github.com/BqCai/DivaDressingRoomInteraction) 的 PV 版 · Windows x64 · Steam build 11004484**
+**Windows x64 · Steam build 11004484**
 
-[下载（Releases）](https://github.com/Zaknafein-rgb/DivaDressingRoomInteraction/releases) · [English README](README.md)
+[下载（Releases）](https://github.com/BqCai/DivaDressingRoomInteraction/releases) · [English README](README.md)
 
 在《初音未来 Project DIVA MEGA39’s+》的 **PV 中**与角色互动：抓住并摆动手臂、腿、头、躯干、头发和衣物，用手指戳身体。互动时可以用 FreeCamVR 时停。也可用于 VR。
 
-下载包里有两个配合使用的 mod（中文版为 `Timestop_Interaction_chinese.7z`，注释和说明为中文）：
-
-| 文件夹 | 作用 |
-| --- | --- |
-| `Miku Interaction Stage` | 本仓库：互动 mod（抓握、戳）。原版换衣间功能保留，见下文。 |
-| `FreeCamVR` | PV 自由相机：锁定角色并**时停**（场景停住，相机和 VR 照常运行）。源码在下载包的 `FreeCamVR/src` 里。 |
+安装包包含 `Miku Interaction Stage`。换装预览和桌面 PV 基础互动可直接使用。PV 锁定角色、时停和 VR 手柄需要单独安装 [Zaknafein-rgb 的 FreeCamVR](https://github.com/Zaknafein-rgb/DivaDressingRoomInteraction/releases/tag/Timestop_Interaction)。
 
 ## 安装
 
 1. 安装 [DivaModLoader](https://github.com/blueskythlikesclouds/DivaModLoader)。
-2. 下载 Release，把两个文件夹复制到游戏的 `mods` 文件夹。
+2. 下载本站 Release，将 `Miku Interaction Stage` 解压到游戏的 `mods`。若需要 PV 锁定和时停，从上面的作者预发布中只取 `FreeCamVR` 文件夹，放至相同目录。配置了 `priority` 时同时列出两项。
 3. 想用 VR：照常安装 divaVR 并配好 OpenXR 运行环境（Quest Link / Air Link / Virtual Desktop）。FreeCamVR 通过同一个 OpenXR 会话读取手柄。
    本包**不包含** divaVR：它是第三方 mod，发布在 Discord（https://discord.gg/lewddiva），没有允许转载的许可，请到那里获取。
    配合 FreeCamVR 默认的 `vr_render_scale = 1.3`，推荐把 `divaVR/config.toml` 里设为下面的值（原版 -50 对应渲染倍率 1.0，改渲染倍率时按比例调整）：
@@ -64,7 +59,7 @@
 
 VR 中画出来的手会固定在抓住的位置上（肢体跟不过来时不会再陷进身体里），戳的手指会停在凹陷底部。
 
-只有 FreeCamVR 锁定的角色会响应；用 T / 右摇杆按下切换角色。
+如果 FreeCamVR 已锁定角色，互动会随锁定目标切换。未加载 FreeCamVR 时，默认与舞台上第一个可用角色互动。
 
 ## 调整戳的手感
 
@@ -85,11 +80,11 @@ VR 中画出来的手会固定在抓住的位置上（肢体跟不过来时不�
 - `MikuStage.log`（互动）和 `FreeCamVR.log` 能解释大多数问题：找到了哪些关节、抓到了什么、戳的耗时。
 - 骨骼特殊的服装会按动作骨骼和服装自带的父子关系处理；如果某个部件还是跟不上，日志里 `ex parents: …` / `actor items …` 这几行会说明原因。
 - 装不装高刷（High Frame Rate）mod 都能时停。没装时，游戏自带的帧率限制器会在冻结的时钟上一直等下去；FreeCamVR 会检测到这个等待（第一次时停时画面会顿约 0.25 秒），然后只给这一处调用真实时间。日志里 `[freeze] rendering stalled … (real time)` 这一行就是它。如果画面仍然停住 1.5 秒，时停会自动解除。
-- 编译方法见 [BUILD.md](BUILD.md)。FreeCamVR 的源码在下载包里。
+- 编译方法见 [BUILD.md](BUILD.md)。FreeCamVR 的源码随作者的预发布提供。
 
-## 换衣间（原版功能）
+## 换装预览
 
-在《初音未来 Project DIVA MEGA39’s+》的换装预览里与角色互动。Mod 沿用游戏内的 Future Tone 灯光、换装背景、角色模型和物理，增加鼠标手势、衣装专属动作和可保存的好感度。 本版本中开关互动改为 **F6**（原为 F8），开关提示为 **F5**。
+在《初音未来 Project DIVA MEGA39’s+》的换装预览里与角色互动。Mod 沿用当前预览灯光、换装背景、角色模型和物理，增加鼠标手势、衣装专属动作和可保存的好感度。 本版本中开关互动改为 **F6**（原为 F8），开关提示为 **F5**。
 
 ### 前置依赖
 
@@ -100,7 +95,7 @@ VR 中画出来的手会固定在抓住的位置上（肢体跟不过来时不�
 
 ### 安装和进入互动
 
-1. 退出游戏。下载本页顶部的安装包，把整个 `Miku Interaction Stage` 文件夹解压到游戏的 `mods` 目录。确认 `config.toml` 和 `MikuStage.dll` 都在 `mods/Miku Interaction Stage` 下。更新时，先备份好感度文件 `affinity.ini` 和设置目录 `interaction-settings`，再把旧 Mod 文件夹移出 `mods`。安装新版后，可将备份复制回去。
+1. 退出游戏。下载本页顶部的安装包，把整个 `Miku Interaction Stage` 文件夹解压到游戏的 `mods` 目录。确认 `config.toml` 和 `MikuStage.dll` 都在 `mods/Miku Interaction Stage` 下。更新时，先备份 `affinity.ini`、`interaction-poses.ini` 和 `interaction-settings`，再把旧 Mod 文件夹移出 `mods`。安装新版后，可将备份复制回去。
 2. 使用 DivaModLoader 启动游戏。如果已配置 `priority` 列表，将 `Miku Interaction Stage` 加入列表。
 3. 打开游戏的「自定义」，选中服装，在弹出的菜单里点「预览」。看到角色预览后让游戏窗口保持在前台，再按 **F6**。进入后相机会拉近，换装界面会隐藏。
 
@@ -109,7 +104,8 @@ VR 中画出来的手会固定在抓住的位置上（肢体跟不过来时不�
 | 区域 | 操作与反馈 |
 | --- | --- |
 | 头顶 | 按住左键慢拖。歌姬会自然闭眼、轻轻微笑。左右拖动带动头和肩胸，向上推远，向下拉近。停约 0.7 秒后手掌收拢。 |
-| 脸颊 | 按住左键捏拉。按右键或 **T** 切换指尖轻戳。 |
+| 脸颊 | 按住左键捏拉。长按约 1.2 秒或拉得太远会扣 1 点好感度，每次按住最多扣一次。按右键或 **T** 切换指尖轻戳。 |
+| 鼻尖 | 左键轻点。按住约 0.4 秒变为轻捏，扣 1 点好感度。 |
 | 重音蒂特公式服裙边 | 点粉色裙边提起。提起时按住一侧裙边轻拖，重音只移动同一侧的手，松开后裙边轻晃回位。短点裙边放下，重音松手后会轻顺两侧裙褶。 |
 | 嘴唇 | 按住左键可持续亲吻。 |
 | 胸部 | 紫色标记亮起后按住左键轻拖。手的位置与朝向跟随当前衣料，上身随拖动轻微转动，松手后回正。持续按住会出现爱心并增加好感度。 |
@@ -125,6 +121,8 @@ VR 中画出来的手会固定在抓住的位置上（肢体跟不过来时不�
 慢速摸头和持续亲吻也会获得好感度。好感度共用原有进度，存于 Mod 目录的 `affinity.ini`，上限为 100。旧进度超出 100 时，进入互动会把存档归整到 100。摸头和亲吻会触发原生腮红，松手约 2.7 秒后开始淡出。满 12 点后，互动时保留浅腮红。
 
 **F5** 开关左下角的说明。**F6** 或 **Esc** 退出互动。
+
+**Page Down** 向前、**Page Up** 向后切换衣装姿势，**Ctrl+Page Down** 为当前衣装保存。退出时恢复进入前的姿势。未安装 FreeCamVR 时也可用 P、Shift+P 和 Ctrl+P。可选的[街机姿势生成方式](BUILD.md#optional-arcade-outfit-poses--可选街机衣装姿势)使用你本机已有的游戏文件。
 
 卸载时，把整个 `Miku Interaction Stage` 文件夹移出 `mods`。可以先备份好感度文件 `affinity.ini`。
 
@@ -170,6 +168,8 @@ static void on_outfit(const MikuOutfitEvent *event) {
 
 **导入的衣装互动项较少。** 自动适配需要兼容的模型与骨架。按 **F7** 或 **Shift+F7** 查看当前衣装或角色的设置。
 
+**F5 或 F6 打开了游戏测试菜单。** Debug 3.0 的 EnableDebugMode 占用这两个键。使用互动时把它移出 DivaModLoader 的加载列表。
+
 ### 从源码构建
 
 在 Windows x64 下安装 PowerShell 和 [Zig](https://ziglang.org/download/)，然后在仓库根目录运行：
@@ -182,8 +182,7 @@ static void on_outfit(const MikuOutfitEvent *event) {
 
 ## 许可证和署名
 
-Timestop & Interaction 是 BqCai 的 Miku Dressing Room Interaction（歌姬互动换装）的分支版本；PV / VR 新增内容见 [CHANGELOG.md](CHANGELOG.md)。
-
+感谢 [Zaknafein-rgb](https://github.com/Zaknafein-rgb/DivaDressingRoomInteraction/releases/tag/Timestop_Interaction) 贡献 PV / VR 互动。更新详见 [CHANGELOG.md](CHANGELOG.md)。
 
 本项目的原创源码、构建工具与文档采用 [MIT License](LICENSE)，版权为 © 2026 BqCai and contributors。本 Mod 为独立同人项目。游戏资源、角色及第三方内容的权利归各自权利人。授权范围、依赖和素材署名见[版权与第三方声明](THIRD-PARTY-NOTICES.md)。
 

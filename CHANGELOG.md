@@ -1,5 +1,17 @@
 # Changelog / 更新记录
 
+## v0.16.0
+
+- Integrated dressing-room outfit poses, per-outfit pose saves, neck corrections, and the F10 inset fix with the PV and VR edition.
+- Added complete eye closure when patting, gentler cheek deformation near the eyes, affinity penalties for hard or prolonged pinches, and nose taps and pinches.
+- Use F6 for interaction and F5 for the guide. Page Down and Page Up cycle outfit poses. FreeCamVR uses P to freeze PVs.
+- Optional arcade pose generation uses the player’s own source files.
+
+- 合并换装姿势、衣装姿势收藏、头颈修复和 F10 小窗修复，并保留 PV 与 VR 互动。
+- 加入摸头闭眼、眼周轻量变形、捏脸扣好感和鼻尖轻点、轻捏。
+- F6 开关互动，F5 开关提示。换装间用 Page Down／Page Up 切姿势，PV 用 FreeCamVR 的 P 时停。
+- 可选街机衣装姿势由玩家从自己的资源生成。
+
 ## PV edition (2026-11-30)
 
 - Interaction in PV playback on the character locked by FreeCamVR, including while the scene is frozen (FreeCamVR P / right B).

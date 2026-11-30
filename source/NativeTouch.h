@@ -20,11 +20,13 @@ typedef enum {
     GESTURE_GRIP,
     GESTURE_KISS,
     GESTURE_TORSO_HOLD,
-    GESTURE_SKIRT
+    GESTURE_SKIRT,
+    GESTURE_NOSE_TAP,
+    GESTURE_NOSE_PINCH
 } TouchGesture;
 
 typedef struct {
-    TouchVec pivot, shift, torso_pivot, torso_angles;
+    TouchVec neck_base, neck_top, shift, torso_pivot, torso_angles;
     float pitch, yaw, roll;
     /* Local change: character axes (horizontal). Zero = dressing-room defaults (+z forward, +x left). */
     TouchVec forward, left;
@@ -124,10 +126,11 @@ TouchVec native_touch_head_point(const TouchHeadMotion *motion, TouchVec point);
 TouchVec native_touch_head_direction(const TouchHeadMotion *motion, TouchVec direction);
 bool native_touch_uses_gentle_motion(const void *actor);
 bool native_touch_open_settings(const void *actor, bool rig);
-TouchVec native_touch_torso_pivot(const void *actor, TouchVec fallback);
+bool native_touch_head_joints(const void *actor, TouchHeadMotion *motion);
 bool native_touch_torso_surfaces(const void *actor, TouchSurface surface[2], float *min_facing);
 bool native_touch_init(uint8_t *game, const wchar_t *rig_path);
 void native_touch_device(void *device, void *context);
+void native_touch_swapchain(void *chain);
 void native_touch_frame(const NativeTouchFrame *frame);
 bool native_touch_hand_drawn(void);
 

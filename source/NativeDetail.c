@@ -230,13 +230,11 @@ static bool draw_low_camera(void *context, int type, const void *camera, int fir
 
 static void draw_scene(void *context, int type, const void *camera, int first, int count,
                        int a6, int a7, bool mask, int alpha, bool a10) {
-    if (__builtin_return_address(0)==game_image+OPAQUE_DRAW_RETURN && type==0 && first==0 && device && camera) {
+    if (__builtin_return_address(0)==game_image+OPAQUE_DRAW_RETURN && type==0 && first==0 && camera) {
         AcquireSRWLockShared(&focus_lock);
-        bool enabled=requested;
-        TouchVec target=focus;
-        ReleaseSRWLockShared(&focus_lock);
-        if (enabled && draw_low_camera(context,type,camera,first,count,a6,a7,mask,alpha,a10,target))
+        if (requested && draw_low_camera(context,type,camera,first,count,a6,a7,mask,alpha,a10,focus))
             InterlockedExchange(&scene_ready,1);
+        ReleaseSRWLockShared(&focus_lock);
     }
     display_draw(context,type,camera,first,count,a6,a7,mask,alpha,a10);
 }
@@ -278,17 +276,21 @@ static void grade_low_camera(const void *render, void *context) {
 }
 
 static void process_color(void *render, void *context, RenderTexture **source) {
-    if (__builtin_return_address(0)==game_image+TONE_MAP_RETURN && InterlockedCompareExchange(&scene_ready,0,0)) {
-        RenderState *state=*(RenderState **)context;
-        RenderTarget *previous=current_target(state);
-        Viewport view=current_viewport(state);
-        uint8_t **queue=state->commands;
-        if (previous && queue[1]-queue[2]>0x50000) {
-            grade_low_camera(render,context);
-            select_target(context,previous,view);
-            GAME_FN(UpdateState,UPDATE_STATE)(state);
-            InterlockedExchange(&ready,1);
+    if (__builtin_return_address(0)==game_image+TONE_MAP_RETURN) {
+        AcquireSRWLockShared(&focus_lock);
+        if (requested && InterlockedExchange(&scene_ready,0)) {
+            RenderState *state=*(RenderState **)context;
+            RenderTarget *previous=current_target(state);
+            Viewport view=current_viewport(state);
+            uint8_t **queue=state->commands;
+            if (previous && queue[1]-queue[2]>0x50000) {
+                grade_low_camera(render,context);
+                select_target(context,previous,view);
+                GAME_FN(UpdateState,UPDATE_STATE)(state);
+                InterlockedExchange(&ready,1);
+            }
         }
+        ReleaseSRWLockShared(&focus_lock);
     }
     tone_map(render,context,source);
 }
@@ -308,15 +310,30 @@ void native_detail_init(uint8_t *image) {
         MH_ApplyQueued()!=MH_OK) game_image=NULL;
 }
 
-void native_detail_device(void *d3d_device) {
-    if (game_image) device=d3d_device;
-}
-
 static void release_surface(Surface *surface) {
     DROP(surface->texture.view);
     DROP(surface->texture.resource);
     DROP(surface->color);
     memset(surface,0,sizeof(*surface));
+}
+
+static void release_detail_surfaces(void) {
+    InterlockedExchange(&ready,0);
+    InterlockedExchange(&scene_ready,0);
+    release_surface(&detail.hdr);
+    release_surface(&detail.output);
+    DROP(detail.depth);
+    for (int i=0;i<3;i++) release_surface(&detail.skin[i]);
+    for (int i=0;i<2;i++) {
+        BloomSurfaces *bloom=&detail.bloom[i];
+        for (int j=0;j<3;j++) release_surface(&bloom->pyramid[j]);
+        for (int j=0;j<5;j++) release_surface(&bloom->reduced[j]);
+        for (int j=0;j<4;j++) {
+            release_surface(&bloom->horizontal[j]);
+            release_surface(&bloom->vertical[j]);
+        }
+        release_surface(&bloom->combined);
+    }
 }
 
 static HRESULT create_surface(Surface *surface, UINT width, UINT height, DXGI_FORMAT format, uint32_t native_format) {
@@ -398,27 +415,37 @@ static void resize_detail(UINT width, UINT height) {
     if (SUCCEEDED(hr)) hr=ID3D11Device_CreateDepthStencilView(device,(ID3D11Resource *)depth,NULL,&detail.depth);
     DROP(depth);
     detail.hdr.target.depth=detail.depth;
-    if (FAILED(hr)) {
-        release_surface(&detail.hdr);
-        release_surface(&detail.output);
-        for (int i=0;i<3;i++) release_surface(&detail.skin[i]);
-        DROP(detail.depth);
-    }
+    if (FAILED(hr)) release_detail_surfaces();
 }
 
-void native_detail_focus(const TouchVec *point) {
+void native_detail_focus(void *swap_chain, const TouchVec *point) {
+    ID3D11Device *present_device=NULL;
+    if (game_image && point && swap_chain) {
+        IDXGISwapChain *chain=swap_chain;
+        HRESULT result=IDXGISwapChain_GetDevice(chain,&IID_ID3D11Device,(void **)&present_device);
+        if (FAILED(result)) present_device=NULL;
+    }
+
     AcquireSRWLockExclusive(&focus_lock);
-    requested=point!=NULL;
-    if (point) {
+    requested=present_device!=NULL;
+    if (requested) {
+        /* D3DInit may report a temporary device. Use an owned reference from Present. */
+        if (present_device!=device) {
+            release_detail_surfaces();
+            DROP(device);
+            device=present_device;
+            present_device=NULL;
+        }
         focus=*point;
         /* Present callbacks run after the game's previously recorded commands have been submitted. */
         uint64_t size=(uint64_t)InterlockedExchange64(&size_needed,0);
-        if (size && device) resize_detail((UINT)(size>>32),(UINT)size);
+        if (size) resize_detail((UINT)(size>>32),(UINT)size);
     } else {
         InterlockedExchange(&ready,0);
         InterlockedExchange(&scene_ready,0);
     }
     ReleaseSRWLockExclusive(&focus_lock);
+    DROP(present_device);
 }
 
 void *native_detail_view(float *aspect) {

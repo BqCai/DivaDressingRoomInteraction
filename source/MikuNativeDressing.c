@@ -9,6 +9,7 @@
 #include "NativeMarker.h"
 #include "NativeDetail.h"
 #include "NativeMusic.h"
+#include "NativePose.h"
 #include "NativeTouch.h"
 void mis_diag(const char *fmt, ...);
 void native_touch_diag(void);
@@ -44,9 +45,6 @@ enum {
     OVERRIDE_CAMERA_ENABLED = 0x0cc2b7c0,
     OVERRIDE_CAMERA = 0x0cc2b7c8,
     FINAL_SPRITES_ENABLED = 0x017582de,
-    SET_NPR_STYLE = 0x004d8c70,
-    NPR_STYLE = 0x017594e4,
-    NPR_CHARACTER_OVERRIDE = 0x014abe00,
     ROB_ACTORS = 0x0175d750,
     ROB_STRIDE = 0x8118,
     ROB_HEAD = 0x2420
@@ -54,25 +52,25 @@ enum {
 
 typedef struct { float x, y, z; } Position;
 typedef struct { Position eye, target; } Camera;
-typedef void (*SetInt)(int);
 
 static uint8_t *game;
 static HWND game_window;
 static WNDPROC original_proc;
 static volatile LONG next_key, preview_available, touch_enabled, cursor_active;
 static volatile LONG mouse_coords = -1, mouse_press, mouse_press_coords, mouse_release=-1, mouse_down, mouse_toggle;
+static volatile LONG64 mouse_press_tick;
 static Camera previous_camera;
-static int previous_camera_mode, previous_npr_override, previous_style;
+static int previous_camera_mode;
 static uint8_t previous_sprites;
-static bool active, show_help=true, show_detail, f8_was_down, f10_was_down;
-/* Local change: interaction also in PV playback (also while FreeCamVR has frozen the scene). */
+static bool active, show_help=true, show_detail;
+enum { BLUSH_AFFINITY = 12, MAX_AFFINITY = 100, KEY_RIG_SETTINGS = 0x100 + VK_F7,
+    KEY_NEXT_POSE = 'P', KEY_PREVIOUS_POSE = 0x100 + 'P', KEY_SAVE_POSE = 0x200 + 'P' };
+static const float cheek_hold_limit=1.20f, cheek_pull_limit=.035f, nose_pinch_delay=.38f;
 typedef enum { MODE_PREVIEW, MODE_PV } TouchMode;
 static TouchMode mode;
 static int pv_slot=-1;
 static volatile int *freecam_locked;
 static bool freecam_searched;
-static ULONGLONG last_f8_action, last_f10_action;
-enum { BLUSH_AFFINITY = 12, MAX_AFFINITY = 100, KEY_RIG_SETTINGS = 0x100 + VK_F7 };
 static wchar_t affinity_path[MAX_PATH];
 
 #define FN(type, offset) ((type)(game + (offset)))
@@ -80,7 +78,7 @@ static wchar_t affinity_path[MAX_PATH];
 #define LENGTH(array) ((int)(sizeof(array) / sizeof((array)[0])))
 
 typedef enum {
-    ZONE_NONE, ZONE_LEFT, ZONE_RIGHT, ZONE_CROWN, ZONE_LIPS,
+    ZONE_NONE, ZONE_LEFT, ZONE_RIGHT, ZONE_CROWN, ZONE_LIPS, ZONE_NOSE,
     ZONE_TORSO_LEFT, ZONE_TORSO_RIGHT, ZONE_COUNT
 } ContactZone;
 
@@ -95,13 +93,13 @@ typedef struct {
 } SkirtControl;
 
 static struct {
-    bool poke, hand_right, gripping;
+    bool poke, hand_right, gripping, pinch_penalized, affinity_lost, nose_tap_played;
     ContactZone zone;
     LONG press;
-    ULONGLONG frame_time;
+    ULONGLONG frame_time, press_tick;
     float start_x, start_y, offset_x, offset_y, last_x, last_y;
     float drag_x, drag_y, torso_drag_x, torso_drag_y, pressure, idle_hold, hold_time, stroke_time, next_reward;
-    float smile, purse, squint, wink, brow, grip, badge, comfort, blush, blush_linger, blush_peak;
+    float smile, purse, squint, wink, brow, grip, badge, comfort, blush, blush_linger, blush_peak, nose_tap;
     SkirtControl skirt;
     TouchHeadMotion head;
     TouchVec torso_velocity;
@@ -171,11 +169,6 @@ static bool mod_file(wchar_t path[MAX_PATH], const wchar_t *name) {
 
 static LONG read_flag(volatile LONG *value) {
     return InterlockedCompareExchange(value, 0, 0);
-}
-
-/* Local change: forcing Future Tone style in the customization preview leaves the skin unlit
-   (preview lighting is set up for the current style). Keep whatever style the game is using. */
-static void use_future_tone(void) {
 }
 
 static float limit(float value, float low, float high) {
@@ -383,9 +376,10 @@ static bool project_targets(const TouchCamera *view, const float *head, TouchTar
     if (!head || view->lens<=0.f) return false;
     static const struct {float front, side, up, width, height;} position[ZONE_COUNT] = {
         {0}, {.074f,-.039f,-.064f,.032f,.033f}, {.074f,.039f,-.064f,.032f,.033f},
-        {.030f,0.f,.121f,.082f,.048f}, {.092f,0.f,-.092f,.025f,.015f}
+        {.030f,0.f,.121f,.082f,.048f}, {.092f,0.f,-.092f,.025f,.015f},
+        {.106f,0.f,-.056f,.016f,.016f}
     };
-    for (int i=ZONE_LEFT;i<=ZONE_LIPS;i++) {
+    for (int i=ZONE_LEFT;i<=ZONE_NOSE;i++) {
         TouchVec p=head_local(head,position[i].front,position[i].side,position[i].up);
         p=native_touch_head_point(&touch.head,p);
         if (!project(view,p,&targets[i])) return false;
@@ -525,13 +519,15 @@ static ContactZone locate_touch(const TouchCamera *view, const float *head, cons
     TouchVec facing=native_touch_head_direction(&touch.head,(TouchVec){head[0],head[4],head[8]});
     if (v_dot(facing,view->back)<.31f) return ZONE_NONE;
     if (target_distance(&targets[ZONE_LIPS],x,y) < 1.f) return ZONE_LIPS;
+    if (target_distance(&targets[ZONE_NOSE],x,y) < 1.f) return ZONE_NOSE;
     float left=target_distance(&targets[ZONE_LEFT],x,y), right=target_distance(&targets[ZONE_RIGHT],x,y);
     return left<right ? (left<1.f ? ZONE_LEFT : ZONE_NONE) : (right<1.f ? ZONE_RIGHT : ZONE_NONE);
 }
 
-static TouchGesture gesture_for(ContactZone zone) {
+static TouchGesture gesture_for(ContactZone zone, bool nose_pinch) {
     if (zone==ZONE_CROWN) return touch.gripping ? GESTURE_GRIP : GESTURE_PET;
     if (zone==ZONE_LIPS) return GESTURE_KISS;
+    if (zone==ZONE_NOSE) return nose_pinch ? GESTURE_NOSE_PINCH : GESTURE_NOSE_TAP;
     if (torso_zone(zone)) return GESTURE_TORSO_HOLD;
     if (zone!=ZONE_NONE) return touch.poke ? GESTURE_POKE : GESTURE_PINCH;
     return GESTURE_NONE;
@@ -570,7 +566,18 @@ static void reward(const TouchTarget *target, TouchGesture gesture) {
         save_affinity();
     }
     touch.badge=2.2f;
+    touch.affinity_lost=false;
     TRACE("Affection %u (gesture %d)\n",affinity,gesture);
+}
+
+static void penalize_pinch(void) {
+    touch.pinch_penalized=true;
+    if (!affinity) return;
+    --affinity;
+    save_affinity();
+    touch.affinity_lost=true;
+    touch.badge=2.2f;
+    mis_diag("affinity: %u (pinch penalty, zone %d)",affinity,touch.zone);
 }
 
 static void update_skirt_reaction(const TouchTarget *cheek, float dt) {
@@ -589,11 +596,16 @@ static void update_skirt_reaction(const TouchTarget *cheek, float dt) {
 }
 
 static void update_reaction(TouchGesture gesture, bool contact, float dx, float dy, float speed,
-                            const TouchTarget *target, bool gentle_motion, float dt) {
+                            const TouchTarget *target, bool gentle_motion, float press_seconds, float dt) {
     bool pet=gesture==GESTURE_PET && contact, grip=gesture==GESTURE_GRIP && contact;
     bool pinch=gesture==GESTURE_PINCH && contact, poke=gesture==GESTURE_POKE && contact;
+    bool nose_tap=gesture==GESTURE_NOSE_TAP && (contact || touch.nose_tap>0.f);
+    bool nose_pinch=gesture==GESTURE_NOSE_PINCH && contact;
     bool kiss=gesture==GESTURE_KISS && contact, torso_hold=gesture==GESTURE_TORSO_HOLD && contact;
     if (contact) touch.hold_time+=dt;
+    if (!touch.pinch_penalized && (nose_pinch ||
+        (pinch && (press_seconds>=cheek_hold_limit || hypotf(dx,dy)>=cheek_pull_limit))))
+        penalize_pinch();
     if (pet) {
         if (speed>.018f && speed<.28f && touch.hold_time>.12f) touch.stroke_time+=dt;
         if (touch.stroke_time>=.59f && touch.hold_time>=touch.next_reward) {
@@ -621,12 +633,12 @@ static void update_reaction(TouchGesture gesture, bool contact, float dx, float 
 
     float tick=touch.hold_time*6.1f;
     float pulse=.95f+.05f*sinf(tick);
-    touch.smile=ease(touch.smile,pinch?.37f:poke?.32f:torso_hold?.26f:0.f,11.f,dt);
+    touch.smile=ease(touch.smile,pinch?.28f:poke?.32f:nose_tap?.16f:torso_hold?.26f:0.f,11.f,dt);
     touch.purse=ease(touch.purse,kiss?pulse:0.f,kiss?10.f:12.f,dt);
-    touch.squint=ease(touch.squint,kiss?.98f:pinch?.13f:0.f,12.f,dt);
+    touch.squint=ease(touch.squint,kiss?.98f:nose_pinch?.27f:nose_tap?.15f:pinch?.09f:0.f,12.f,dt);
     float wink_side=touch.zone==ZONE_LEFT?-1.f:1.f;
-    touch.wink=ease(touch.wink,pinch?wink_side*.64f:poke?wink_side*.74f:0.f,16.f,dt);
-    touch.brow=ease(touch.brow,pinch?.58f:poke?.66f:0.f,13.f,dt);
+    touch.wink=ease(touch.wink,pinch?wink_side*.42f:poke?wink_side*.74f:0.f,16.f,dt);
+    touch.brow=ease(touch.brow,pinch?.36f:poke?.66f:nose_pinch?.29f:nose_tap?.18f:0.f,13.f,dt);
     touch.grip=ease(touch.grip,grip || torso_hold?1.f:0.f,11.f,dt);
 
     TouchVec *torso=&touch.head.torso_angles, *velocity=&touch.torso_velocity;
@@ -638,15 +650,14 @@ static void update_reaction(TouchGesture gesture, bool contact, float dx, float 
     torso->z=spring(torso->z,&velocity->z,-sideways*(grip?.14f:.095f)-drag_side*.060f*sway_gain,dt);
     touch.torso_drag_x=ease(touch.torso_drag_x,drag_side*.017f*surface_gain,12.f,dt);
     touch.torso_drag_y=ease(touch.torso_drag_y,drag_up*.014f*surface_gain,12.f,dt);
-    float shift_x=scalp?sideways*.015f:pinch?limit(dx*.10f,-.007f,.007f):0.f;
-    float shift_y=scalp?-.004f:0.f;
-    float shift_z=kiss?.019f*pulse:depth*.038f;
+    float shift_x=pinch?limit(dx*.085f,-.0045f,.0045f):0.f;
+    float shift_z=kiss?.019f*pulse:nose_pinch?-.007f:nose_tap?-.0035f:0.f;
     touch.head.shift.x=ease(touch.head.shift.x,shift_x,9.f,dt);
-    touch.head.shift.y=ease(touch.head.shift.y,shift_y,9.f,dt);
     touch.head.shift.z=ease(touch.head.shift.z,shift_z,8.f,dt);
-    float yaw=sideways*(grip?.51f:.36f);
-    float roll=-sideways*(grip?.15f:.10f);
-    float pitch=scalp?.060f+depth*(grip?.29f:.225f):kiss?-.102f*pulse:0.f;
+    float head_gain=gentle_motion?.82f:1.f;
+    float yaw=sideways*(grip?.39f:.29f)*head_gain;
+    float roll=-sideways*(grip?.125f:.09f)*head_gain;
+    float pitch=scalp?(.036f+depth*(grip?.215f:.16f))*head_gain:kiss?-.102f*pulse:0.f;
     touch.head.roll=ease(touch.head.roll,roll,9.f,dt);
     touch.head.yaw=ease(touch.head.yaw,yaw,10.f,dt);
     touch.head.pitch=ease(touch.head.pitch,pitch,9.f,dt);
@@ -710,7 +721,7 @@ static void vr_grab_nearest(int h, TouchVec hp, const NativeChainJoint *joints, 
                 mis_diag("vr grab: hand %d -> %s joint %d, %d linked",h,
                     native_touch_chain_name(touch.chain),touch.chain_grab,touch.link_count-1);
             } else if (kind==3 && touch.head_vr!=(1-h)) {
-                touch.head_vr=h; touch.head_hand0=hp; touch.head_pivot=touch.head.pivot; touch.hold_time=0.f;
+                touch.head_vr=h; touch.head_hand0=hp; touch.head_pivot=touch.head.neck_top; touch.hold_time=0.f;
                 mis_diag("vr grab: hand %d -> head",h);
             } else mis_diag("vr grab: hand %d, nothing within reach",h);
         }
@@ -752,7 +763,7 @@ static void vr_grab_dispatch(int h, const NativeTouchPick *hit, const NativeChai
         return;
     }
     if ((c&(TOUCH_CLS_HEAD|TOUCH_CLS_NECK)) && touch.head_vr!=(1-h)) {
-        touch.head_vr=h; touch.head_hand0=hp; touch.head_pivot=touch.head.pivot; touch.hold_time=0.f;
+        touch.head_vr=h; touch.head_hand0=hp; touch.head_pivot=touch.head.neck_top; touch.hold_time=0.f;
         mis_diag("vr grab: hand %d -> head",h);
         vr_attach(h,hit);
         return;
@@ -860,6 +871,7 @@ static void update_touch(void *swap_chain, bool toggle) {
     LONG coords=read_flag(&mouse_coords), pressed=read_flag(&mouse_press);
     bool foreground=GetForegroundWindow()==game_window;
     bool down=foreground && read_flag(&mouse_down);
+    LONG released=read_flag(&mouse_release);
     bool right_clicked=InterlockedExchange(&mouse_toggle,0)!=0;
     if ((toggle || right_clicked) && !down) touch.poke=!touch.poke;
 
@@ -882,7 +894,7 @@ static void update_touch(void *swap_chain, bool toggle) {
     /* VR controllers: grab with the grip (squeeze) button */
     if (!freecam_hands_searched) log_vr_hands(NULL);
     FcvHands vrh;
-    bool vr_ok=freecam_hands && freecam_hands(&vrh);
+    bool vr_ok=mode==MODE_PV && freecam_hands && freecam_hands(&vrh);
     for (int h=0;h<2;h++) {
         float sq=vr_ok && vrh.hand[h].valid?vrh.hand[h].squeeze:0.f;
         TouchVec hp=vr_ok?(TouchVec){vrh.hand[h].pos[0],vrh.hand[h].pos[1],vrh.hand[h].pos[2]}:(TouchVec){0,0,0};
@@ -949,20 +961,19 @@ static void update_touch(void *swap_chain, bool toggle) {
         } else {
             touch.head.forward=touch.head.left=(TouchVec){0,0,0};
         }
-        touch.head.pivot=head_local(head,-.026f,0.f,-.158f);
-        touch.head.torso_pivot=native_touch_torso_pivot(actor,head_local(head,-.05f,0.f,-.30f));
+        if (!native_touch_head_joints(actor,&touch.head)) head=NULL;
     }
     TouchTarget targets[ZONE_COUNT]={0};
     bool tracked=project_targets(&view,head,targets);
     TouchSurface torso[2];
     float min_facing;
-    bool torso_surf=tracked && native_touch_torso_surfaces(actor,torso,&min_facing);
+    bool torso_surf=mode==MODE_PREVIEW && tracked && native_touch_torso_surfaces(actor,torso,&min_facing);
     bool torso_available=torso_surf && project_torso(&view,torso,min_facing,targets);
     { static int lt=-1,ls=-1,la=-1; if (tracked!=lt||torso_surf!=ls||torso_available!=la) {
         lt=tracked; ls=torso_surf; la=torso_available;
         mis_diag("torso: tracked=%d surfaces=%d projected=%d",lt,ls,la); } }
     TouchVec hem[SKIRT_HEM_POINTS], raised[SKIRT_HEM_POINTS];
-    bool skirt_available=tracked && native_touch_skirt_hem(actor,hem,raised);
+    bool skirt_available=mode==MODE_PREVIEW && tracked && native_touch_skirt_hem(actor,hem,raised);
     if (!skirt_available) touch.skirt=(SkirtControl){0};
     bool skirt_hover=inside && skirt_available &&
         (skirt_hit(&view,raised,x,y)!=HEM_MISS || skirt_hit(&view,hem,x,y)!=HEM_MISS);
@@ -971,24 +982,28 @@ static void update_touch(void *swap_chain, bool toggle) {
         locate_touch(&view,head,targets,torso_available,x,y) : ZONE_NONE;
     if (pressed!=touch.press) {
         touch.press=pressed;
+        touch.press_tick=(ULONGLONG)InterlockedCompareExchange64(&mouse_press_tick,0,0);
         LONG click=read_flag(&mouse_press_coords);
         float click_x=GET_X_LPARAM(click)/width, click_y=GET_Y_LPARAM(click)/height;
         bool skirt_click=foreground && skirt_available &&
             press_skirt(&view,hem,raised,click_x,click_y);
-        touch.zone=down && !skirt_click?hover:ZONE_NONE;
-        touch.start_x=x; touch.start_y=y;
+        ContactZone clicked=tracked && !skirt_click && foreground?
+            locate_touch(&view,head,targets,torso_available,click_x,click_y):ZONE_NONE;
+        touch.zone=(down || (clicked==ZONE_NOSE && released==pressed))?clicked:ZONE_NONE;
+        touch.start_x=click_x; touch.start_y=click_y;
         touch.hold_time=0.f; touch.idle_hold=0.f; touch.stroke_time=0.f; touch.next_reward=.57f;
-        touch.gripping=false;
-        touch.hand_right=torso_zone(touch.zone)?touch.zone==ZONE_TORSO_RIGHT:x>=.5f;
+        touch.nose_tap=0.f;
+        touch.gripping=touch.pinch_penalized=touch.nose_tap_played=false;
+        touch.hand_right=torso_zone(touch.zone)?touch.zone==ZONE_TORSO_RIGHT:click_x>=.5f;
         if (touch.zone!=ZONE_NONE) {
-            touch.offset_x=x-targets[touch.zone].x;
-            touch.offset_y=y-targets[touch.zone].y;
+            touch.offset_x=click_x-targets[touch.zone].x;
+            touch.offset_y=click_y-targets[touch.zone].y;
         }
         TRACE("Contact %d (%.3f, %.3f)\n",touch.zone,x,y);
         if (down) mis_diag("press: zone %d poke %d at (%.3f, %.3f)",(int)touch.zone,(int)touch.poke,click_x,click_y);
         touch.chain_held=false;
         touch.poke_held=false;
-        bool body_poke=down && !skirt_click && touch.zone==ZONE_NONE && touch.poke && view.lens>0.f;
+        bool body_poke=mode==MODE_PV && down && !skirt_click && touch.zone==ZONE_NONE && touch.poke && view.lens>0.f;
         if (body_poke) {
             touch.pick_owner=0;
             touch.pick_issue=true;
@@ -996,7 +1011,7 @@ static void update_touch(void *swap_chain, bool toggle) {
             touch.poke_vr=-1;
             touch.poke_pending=true;
             touch.poke_wait=0;
-        } else if (down && !skirt_click && touch.zone==ZONE_NONE && view.lens>0.f) {
+        } else if (mode==MODE_PV && down && !skirt_click && touch.zone==ZONE_NONE && view.lens>0.f) {
             /* grab: what is under the cursor (surface pick, result next frame) */
             touch.pick_owner=PICK_MOUSE_GRAB;
             touch.pick_issue=true;
@@ -1111,7 +1126,7 @@ static void update_touch(void *swap_chain, bool toggle) {
     }
     bool body_contact=touch.poke_has && touch.poke_held && touch.poke_vr<0;
     if (skirt_available)
-        update_skirt(&view,down,foreground && read_flag(&mouse_release)==touch.press,x,y,dt);
+        update_skirt(&view,down,foreground && released==touch.press,x,y,dt);
     TouchTarget *target=&targets[touch.zone];
     bool contact=down && tracked && touch.zone!=ZONE_NONE && target->rx>0.f;
     float vertical=tracked?(contact?target->depth:targets[ZONE_RIGHT].depth)/view.lens:1.f;
@@ -1132,14 +1147,22 @@ static void update_touch(void *swap_chain, bool toggle) {
             TRACE("Grip latched\n");
         }
     }
+    float press_seconds=now>=touch.press_tick ? (float)(now-touch.press_tick)*.001f : 0.f;
     if (!down) touch.gripping=false;
-    TouchGesture gesture=gesture_for(touch.zone);
+    if (tracked && foreground && !down && touch.zone==ZONE_NOSE && released==touch.press &&
+        !touch.pinch_penalized && !touch.nose_tap_played) {
+        touch.nose_tap=.19f;
+        touch.nose_tap_played=true;
+    }
+    touch.nose_tap=fmaxf(0.f,touch.nose_tap-dt);
+    TouchGesture gesture=gesture_for(touch.zone,contact && press_seconds>=nose_pinch_delay);
+    bool nose_feedback=tracked && foreground && touch.nose_tap>0.f;
     if (body_contact && touch.zone==ZONE_NONE) { gesture=GESTURE_POKE; contact=true; }
     update_skirt_reaction(&targets[ZONE_RIGHT],dt);
     {
         TouchGesture rg=gesture; bool rc=contact; float rdx=dx, rdy=dy;
         if (touch.head_vr>=0) { rg=GESTURE_GRIP; rc=true; rdx=rdy=0.f; }   /* VR head grab: the stock "held" face */
-        update_reaction(rg,rc,rdx,rdy,speed,target,native_touch_uses_gentle_motion(actor),dt);
+        update_reaction(rg,rc,rdx,rdy,speed,target,native_touch_uses_gentle_motion(actor),press_seconds,dt);
     }
     if (touch.head_vr>=0 && vr_ok && vrh.hand[touch.head_vr].valid && head) {
         /* VR head grab: turn the head about the neck pivot toward the hand */
@@ -1163,8 +1186,8 @@ static void update_touch(void *swap_chain, bool toggle) {
     }
     bool cheek=gesture==GESTURE_PINCH || gesture==GESTURE_POKE;
     touch.pressure=ease(touch.pressure,contact && cheek?1.f:0.f,contact?19.f:11.f,dt);
-    touch.drag_x=ease(touch.drag_x,contact && gesture==GESTURE_PINCH?limit(dx*.41f,-.023f,.023f):0.f,19.f,dt);
-    touch.drag_y=ease(touch.drag_y,contact && gesture==GESTURE_PINCH?limit(dy*.41f,-.018f,.018f):0.f,19.f,dt);
+    touch.drag_x=ease(touch.drag_x,contact && gesture==GESTURE_PINCH?limit(dx*.38f,-.015f,.015f):0.f,19.f,dt);
+    touch.drag_y=ease(touch.drag_y,contact && gesture==GESTURE_PINCH?limit(dy*.38f,-.011f,.011f):0.f,19.f,dt);
     if (tracked) project_targets(&view,head,targets);
 
     TouchVec hand={0},normal={0,.64f,.77f},hand_along={0},torso_delta={0};
@@ -1174,15 +1197,16 @@ static void update_touch(void *swap_chain, bool toggle) {
             patch->right.y*touch.torso_drag_x+patch->up.y*touch.torso_drag_y,
             patch->right.z*touch.torso_drag_x+patch->up.z*touch.torso_drag_y};
     }
+    bool show_hand=(contact && gesture!=GESTURE_KISS) || nose_feedback;
     bool hand_ok=true;
-    if (contact && gesture!=GESTURE_KISS && body_contact && touch.zone==ZONE_NONE) {
+    if (show_hand && body_contact && touch.zone==ZONE_NONE) {
         TouchVec wp,wn;
         hand_ok=native_touch_poke_world(&wp,&wn);
         if (hand_ok) {
             hand=v_sub(wp,v_scale(wn,native_touch_poke_depth()*native_touch_poke_soft()*touch.poke_pressure-.002f));
             normal=wn;
         }
-    } else if (contact && gesture!=GESTURE_KISS) {
+    } else if (show_hand) {
         float sx=x,sy=y,depth=target->depth-.026f;
         if (touch.zone==ZONE_CROWN) {
             float across=touch.gripping?touch.offset_x+.16f*(x-touch.start_x):x-target->x;
@@ -1214,9 +1238,15 @@ static void update_touch(void *swap_chain, bool toggle) {
             hand_along=(TouchVec){touch.hand_right?-.82f:.81f,.47f,-.09f};
         } else {
             if (gesture==GESTURE_PINCH) {
-                sx=target->x+touch.offset_x+touch.drag_x/(vertical*aspect);
-                sy=target->y+touch.offset_y-touch.drag_y/vertical;
-                depth=target->depth-.017f;
+                float cheek_x=touch.offset_x+touch.drag_x/(vertical*aspect);
+                float cheek_y=touch.offset_y-touch.drag_y/vertical;
+                sx=target->x+limit(cheek_x,-.9f*target->rx,.9f*target->rx);
+                sy=target->y+limit(cheek_y,-.18f*target->ry,.9f*target->ry);
+                depth=target->depth-.020f;
+            } else if (touch.zone==ZONE_NOSE) {
+                sx=target->x+touch.offset_x*.35f;
+                sy=target->y+touch.offset_y*.35f;
+                depth=target->depth-(gesture==GESTURE_NOSE_PINCH?.017f:.010f);
             }
             hand=unproject(&view,sx,sy,depth);
         }
@@ -1246,7 +1276,6 @@ static void update_touch(void *swap_chain, bool toggle) {
             touch.poke_anchor=v_add(touch.poke_anchor,v_scale(v_sub(touch.poke_sp,touch.poke_anchor),b));
         }
         /* push direction */
-        TouchVec wp,wn;
         if (touch.poke_vr>=0 && vr_ok && vrh.hand[touch.poke_vr].valid) {
             const float *ax=vrh.hand[touch.poke_vr].axis[1];
             touch.poke_push=v_unit((TouchVec){-ax[0],-ax[1],-ax[2]});
@@ -1262,7 +1291,7 @@ static void update_touch(void *swap_chain, bool toggle) {
         .squint=fmaxf(touch.squint,touch.skirt.shyness*.29f),.wink=touch.wink,
         .brow=touch.brow,.grip=touch.grip,.cheek=(int)touch.zone-ZONE_LEFT,
         .comfort=touch.comfort,.blush=touch.blush,
-        .gesture=gesture,.hand=contact && gesture!=GESTURE_KISS && hand_ok,.right_side=touch.hand_right,.contact=contact,
+        .gesture=gesture,.hand=show_hand && hand_ok,.right_side=touch.hand_right,.contact=contact,
         .torso_right=touch.zone==ZONE_TORSO_RIGHT,.skirt_time=touch.skirt.time,.skirt_release=touch.skirt.release,
         .skirt_drag={touch.skirt.offset[0],touch.skirt.offset[1]},.shyness=touch.skirt.shyness,
         .chain_blend=touch.chain>=0?touch.chain_blend:0.f,
@@ -1323,15 +1352,18 @@ static void update_touch(void *swap_chain, bool toggle) {
         }
     }
     bool hand_visible=frame.hand && native_touch_hand_drawn();
+    native_touch_swapchain(swap_chain);
     native_touch_frame(&frame);
     touch.badge=fmaxf(0.f,touch.badge-dt);
     TouchOverlay overlay={.x=x,.y=y,.score_opacity=limit(touch.badge/.43f,0.f,1.f),
-        .gesture=(skirt_hover || touch.skirt.dragging)?GESTURE_SKIRT:gesture_for(hover),
+        .gesture=(skirt_hover || touch.skirt.dragging)?GESTURE_SKIRT:gesture_for(hover,false),
         .marker=foreground && (inside || down) && !hand_visible && !(contact && gesture==GESTURE_KISS),
         .help=show_help,.torso_help=torso_available,.skirt_help=skirt_available,
-        .affinity=affinity};
+        .pv=mode==MODE_PV,.pose_label=mode==MODE_PREVIEW?native_pose_label():NULL,
+        .affinity=affinity,.affinity_lost=touch.affinity_lost};
     TouchVec detail;
-    native_detail_focus(show_detail && skirt_available && native_touch_skirt_detail(actor,&detail)?&detail:NULL);
+    native_detail_focus(swap_chain,show_detail && skirt_available &&
+        native_touch_skirt_detail(actor,&detail)?&detail:NULL);
     overlay.detail=native_detail_view(&overlay.detail_aspect);
     for (int i=0;i<TOUCH_HEART_COUNT;i++) {
         TouchHeart *h=&touch.hearts[i];
@@ -1374,6 +1406,21 @@ static BOOL CALLBACK find_game_window(HWND window, LPARAM result) {
     return TRUE;
 }
 
+static bool is_pose_key(WPARAM key) {
+    return key==VK_NEXT || key==VK_PRIOR ||
+        (key==KEY_NEXT_POSE && !GetModuleHandleW(L"FreeCamVR.dll"));
+}
+
+static LONG pose_key(WPARAM key) {
+    if (GetKeyState(VK_CONTROL)<0) return KEY_SAVE_POSE;
+    if (key==VK_PRIOR || (key==KEY_NEXT_POSE && GetKeyState(VK_SHIFT)<0)) return KEY_PREVIOUS_POSE;
+    return KEY_NEXT_POSE;
+}
+
+__declspec(dllexport) int MikuInteractionIsActive(void) {
+    return read_flag(&touch_enabled)!=0;
+}
+
 static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM key, LPARAM flags) {
     if (message==WM_KEYDOWN || (message==WM_SYSKEYDOWN && key==VK_F10)) {
         bool active = read_flag(&touch_enabled) != 0;
@@ -1382,16 +1429,19 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM key, LPARA
         bool pv=mode==MODE_PV;
         if ((available && (key == VK_F7 || key == VK_F6)) ||
             (active && (key == VK_ESCAPE || key == VK_F5 ||
-                        (!pv && (key == 'T' || key == VK_F9 || key == VK_F10))))) {
+                        (!pv && (key == 'T' || is_pose_key(key) || key == VK_F9 || key == VK_F10))))) {
             if (!(flags & (1L << 30))) {
-                LONG action=key==VK_F7 && GetKeyState(VK_SHIFT)<0?KEY_RIG_SETTINGS:(LONG)key;
+                LONG action=(LONG)key;
+                if (!pv && is_pose_key(key)) action=pose_key(key);
+                else if (key==VK_F7 && GetKeyState(VK_SHIFT)<0) action=KEY_RIG_SETTINGS;
                 InterlockedExchange(&next_key,action);
             }
             return 0;
         }
     }
     if (read_flag(&touch_enabled)) {
-        if (key==VK_F10 && (message==WM_KEYUP || message==WM_SYSKEYUP)) return 0;
+        if (mode==MODE_PREVIEW && (message==WM_KEYUP || message==WM_SYSKEYUP) &&
+            (key==VK_F10 || is_pose_key(key))) return 0;
         switch (message) {
         case WM_MOUSEMOVE:
             InterlockedExchange(&mouse_coords, (LONG)flags);
@@ -1409,6 +1459,7 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM key, LPARA
             InterlockedExchange(&mouse_coords, (LONG)flags);
             if (!InterlockedExchange(&mouse_down, 1)) {
                 InterlockedExchange(&mouse_press_coords,(LONG)flags);
+                InterlockedExchange64(&mouse_press_tick,(LONG64)GetTickCount64());
                 InterlockedIncrement(&mouse_press);
             }
             SetCapture(window);
@@ -1460,6 +1511,10 @@ __declspec(dllexport) void Init(void) {
     mod_file(rig_path,L"interaction-rigs.ini");
     if (!native_touch_init(image,rig_path)) { mis_diag("Init FAILED in native_touch_init"); return; }
     native_detail_init(image);
+    wchar_t pose_path[MAX_PATH], arcade_index[MAX_PATH];
+    mod_file(pose_path,L"interaction-poses.ini");
+    mod_file(arcade_index,L"selector-poses\\index.ini");
+    native_pose_init(image,pose_path,arcade_index);
     game = image;
     mod_file(affinity_path,L"affinity.ini");
     mis_diag("Init OK (touch hooks installed)");
@@ -1468,6 +1523,17 @@ __declspec(dllexport) void Init(void) {
     AddVectoredExceptionHandler(1,log_exception);
     TRACE("Initialized\n");
 #endif
+}
+
+static void reset_touch_input(void) {
+    memset(&touch, 0, sizeof(touch));
+    touch.chain=-1;
+    touch.arm_side=-1;
+    touch.chain_vr=touch.arm_vr=touch.poke_vr=touch.head_vr=-1;
+    touch.body_vr=-1;
+    touch.press = read_flag(&mouse_press);
+    InterlockedExchange(&mouse_down, 0);
+    InterlockedExchange(&mouse_toggle, 0);
 }
 
 static void start_touch(const float *head, TouchMode new_mode) {
@@ -1480,26 +1546,18 @@ static void start_touch(const float *head, TouchMode new_mode) {
     if (mode==MODE_PREVIEW) {
         previous_camera_mode = FIELD(int, game, OVERRIDE_CAMERA_ENABLED);
         previous_camera = FIELD(Camera, game, OVERRIDE_CAMERA);
-        bool skirt_camera=native_touch_has_stock_skirt((const uint8_t *)head-ROB_HEAD);
+        void *actor=(uint8_t *)head-ROB_HEAD;
+        native_pose_start(actor);
+        bool skirt_camera=native_touch_has_stock_skirt(actor);
         float x=head[3], y=head[7]-(skirt_camera?.32f:.22f), z=head[11];
         FIELD(Camera, game, OVERRIDE_CAMERA) = (Camera){{x, y+.12f, z+(skirt_camera?1.77f:1.50f)}, {x,y,z}};
         FIELD(int, game, OVERRIDE_CAMERA_ENABLED) = 1;
         previous_sprites = FIELD(uint8_t, game, FINAL_SPRITES_ENABLED);
         FIELD(uint8_t, game, FINAL_SPRITES_ENABLED) = 0;
-        previous_npr_override = FIELD(int, game, NPR_CHARACTER_OVERRIDE);
-        previous_style = FIELD(int, game, NPR_STYLE);
-        use_future_tone();
         native_music_set_muted(game,true);
     }
     mis_diag("start_touch: %s, slot %d",mode==MODE_PV?"PV":"preview",pv_slot);
-    memset(&touch, 0, sizeof(touch));
-    touch.chain=-1;
-    touch.arm_side=-1;
-    touch.chain_vr=touch.arm_vr=touch.poke_vr=touch.head_vr=-1;
-    touch.body_vr=-1;
-    touch.press = read_flag(&mouse_press);
-    InterlockedExchange(&mouse_down, 0);
-    InterlockedExchange(&mouse_toggle, 0);
+    reset_touch_input();
     POINT cursor;
     if (GetCursorPos(&cursor) && ScreenToClient(game_window, &cursor))
         InterlockedExchange(&mouse_coords, (LONG)MAKELPARAM(cursor.x, cursor.y));
@@ -1508,23 +1566,19 @@ static void start_touch(const float *head, TouchMode new_mode) {
     TRACE("Interaction started; muted music streams.\n");
 }
 
-static void stop_touch(bool in_preview) {
+static void stop_touch(const void *actor) {
     InterlockedExchange(&touch_enabled, 0);
     InterlockedExchange(&cursor_active, 0);
     InterlockedExchange(&mouse_down, 0);
     if (GetCapture() == game_window) ReleaseCapture();
     if (GetForegroundWindow() == game_window) SetCursor(LoadCursorA(NULL, IDC_ARROW));
     native_touch_frame(NULL);
-    native_detail_focus(NULL);
-
+    native_detail_focus(NULL,NULL);
     if (mode==MODE_PREVIEW) {
+        native_pose_stop(actor);
         FIELD(int, game, OVERRIDE_CAMERA_ENABLED) = previous_camera_mode;
         FIELD(Camera, game, OVERRIDE_CAMERA) = previous_camera;
         FIELD(uint8_t, game, FINAL_SPRITES_ENABLED) = previous_sprites;
-        if (in_preview) {
-            FN(SetInt, SET_NPR_STYLE)(previous_style);
-            FIELD(int, game, NPR_CHARACTER_OVERRIDE) = previous_npr_override;
-        }
         native_music_set_muted(game,false);
     }
     mis_diag("stop_touch (%s)",mode==MODE_PV?"PV":"preview");
@@ -1535,7 +1589,6 @@ static void stop_touch(bool in_preview) {
 __declspec(dllexport) void D3DInit(void *swap_chain, void *device, void *context) {
     (void)swap_chain;
     native_touch_device(device,context);
-    native_detail_device(device);
 }
 
 __declspec(dllexport) void OnFrame(void *swap_chain) {
@@ -1558,12 +1611,15 @@ __declspec(dllexport) void OnFrame(void *swap_chain) {
     int candidate = !in_dressing ? pv_candidate() : -1;
     if (active && mode==MODE_PV && candidate!=pv_slot) {
         if (candidate>=0) mis_diag("pv: target slot %d -> %d",pv_slot,candidate);
-        touch.chain=-1; touch.chain_held=false; touch.chain_blend=0.f; touch.link_count=0;
-        touch.body_vr=-1; touch.body_blend=0.f;
+        bool poke_mode=touch.poke;
+        native_touch_frame(NULL);
+        reset_touch_input();
+        touch.poke=poke_mode;
         pv_slot=candidate;
     }
     if (!active) pv_slot=candidate;
     const float *head = preview ? preview : candidate>=0 ? slot_head(candidate) : NULL;
+    const void *actor=head?(const uint8_t *)head-ROB_HEAD:NULL;
     InterlockedExchange(&preview_available, head != NULL);
     {
         static int last_a=-1,last_b=-1,last_h=-1;
@@ -1575,29 +1631,13 @@ __declspec(dllexport) void OnFrame(void *swap_chain) {
     { static ULONGLONG t; ULONGLONG now=GetTickCount64(); if (in_preview && now-t>3000) { t=now; native_touch_diag(); } }
     LONG key = InterlockedExchange(&next_key, 0);
     if (key) mis_diag("key action received: %ld",(long)key);
-    bool f8_down=(GetAsyncKeyState(VK_F6)&0x8000)!=0;
-    bool f10_down=(GetAsyncKeyState(VK_F10)&0x8000)!=0;
-    if (!key && head && GetForegroundWindow()==game_window) {
-        if (f8_down && !f8_was_down) key=VK_F6;
-        else if (active && f10_down && !f10_was_down) key=VK_F10;
-    }
-    f8_was_down=f8_down;
-    f10_was_down=f10_down;
-    if (key==VK_F6 || key==VK_F10) {
-        ULONGLONG now=GetTickCount64();
-        ULONGLONG *last=key==VK_F6?&last_f8_action:&last_f10_action;
-        // A keyboard press can reach both the window procedure and the frame sampler.
-        if (*last && now-*last<160) key=0;
-        else *last=now;
-    }
     if (key==VK_F5 && active) show_help=!show_help;
-    if (head && (key==VK_F7 || key==KEY_RIG_SETTINGS)) {
-        const void *actor=(const uint8_t *)head-ROB_HEAD;
+    if (preview && (key==VK_F7 || key==KEY_RIG_SETTINGS)) {
         if (!native_touch_open_settings(actor,key==KEY_RIG_SETTINGS)) MessageBeep(MB_ICONEXCLAMATION);
     }
     bool still=mode==MODE_PREVIEW ? in_preview : (!in_dressing && pv_slot>=0);
     if (active && (!still || key == VK_F6 || key == VK_ESCAPE)) {
-        stop_touch(in_preview);
+        stop_touch(actor);
         return;
     }
     if (!active && key == VK_F6 && head) {
@@ -1606,9 +1646,15 @@ __declspec(dllexport) void OnFrame(void *swap_chain) {
     }
     if (active) {
         if (mode==MODE_PREVIEW) {
+            if (key==KEY_SAVE_POSE && !read_flag(&mouse_down) && !native_pose_save(actor)) MessageBeep(MB_ICONEXCLAMATION);
+            if ((key==KEY_NEXT_POSE || key==KEY_PREVIOUS_POSE) && !read_flag(&mouse_down) &&
+                native_pose_step(actor,key==KEY_NEXT_POSE?1:-1)) {
+                touch.head=(TouchHeadMotion){0};
+                touch.torso_velocity=(TouchVec){0};
+                touch.zone=ZONE_NONE;
+            }
             if (key==VK_F9) show_help=!show_help;
             if (key==VK_F10) show_detail=!show_detail;
-            use_future_tone();
             FIELD(uint8_t, game, FINAL_SPRITES_ENABLED) = 0;
             native_music_set_muted(game,true);
         }
