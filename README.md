@@ -6,6 +6,17 @@
 
 Enter an interactive preview from the dressing room in *Hatsune Miku: Project DIVA Mega Mix+*. The mod uses the game's Future Tone lighting, background, character models, and physics. It adds mouse gestures, outfit-specific actions, and persistent affinity.
 
+## PV edition (`timestop-interaction` branch)
+
+This branch also lets you interact with characters **during PVs**. It needs the FreeCamVR mod (distributed separately): lock the camera onto a character with **F8**, optionally freeze the scene with **P**, then press **F6**.
+
+| Mouse | Action |
+| --- | --- |
+| Left drag on the body | Grab: arms and legs (IK), head, hair and cloth chains; chest / back leans the torso; hips pull the pelvis with the feet planted |
+| Right click | Toggle poke mode; then hold the left button to poke |
+
+Poke feel (depth, softness per body part, fat push-back, mesh subdivision) is set in the `[poke]` section of `config.toml` and reloads while playing. The on-screen guide language is set in `[guide]` (`en`, `zh` or `both`). Only the character FreeCamVR is locked onto reacts. Also works in VR.
+
 ## Requirements
 
 | Component | Required for |
@@ -17,7 +28,7 @@ Enter an interactive preview from the dressing room in *Hatsune Miku: Project DI
 
 1. Exit the game. Download the ZIP linked above and extract the entire `Miku Interaction Stage` folder into the game's `mods` directory. Check for `mods/Miku Interaction Stage/config.toml` and `mods/Miku Interaction Stage/MikuStage.dll`. When updating, back up `affinity.ini` and `interaction-settings`, then move the old mod directory out of `mods`. Restore your backups after installing the new version.
 2. Start the game with DivaModLoader. If you use a custom `priority` list, include `Miku Interaction Stage`.
-3. In Customization, select an outfit and choose **Preview**. With the game in the foreground, press **F8** to enter interaction mode.
+3. In Customization, select an outfit and choose **Preview**. With the game in the foreground, press **F6** to enter interaction mode.
 
 Interaction mode uses Future Tone lighting and the dressing-room background. The game music is muted during interaction and restored on exit.
 
@@ -29,7 +40,7 @@ Interaction mode uses Future Tone lighting and the dressing-room background. The
 | Chest | When the purple marker appears, hold and drag gently. The hand follows the outfit and the torso turns slightly. |
 | Teto's default outfit hem | Click the pink hem to raise or lower it. Hold and drag one edge while it is raised to move that side. |
 
-Press **F9** to toggle the control guide. Press **F8** or **Esc** to leave interaction mode. On Teto's default outfit, **F10** independently toggles the lower-right inset. The inset uses the game's lighting, color processing and bloom with its own low camera.
+Press **F5** to toggle the control guide. Press **F6** or **Esc** to leave interaction mode. On Teto's default outfit, **F10** independently toggles the lower-right inset. The inset uses the game's lighting, color processing and bloom with its own low camera.
 
 Slow head pats, sustained interaction and holding Teto's raised hem can increase affinity. The cap is **100**, and progress is saved in `affinity.ini`. Teto blushes and gives a shy smile while holding the pose.
 
@@ -60,7 +71,7 @@ An outfit extension can include [`source/OutfitExtension.h`](source/OutfitExtens
 
 ## FAQ
 
-**F8 does nothing.** Confirm `config.toml` and `MikuStage.dll` are in `mods/Miku Interaction Stage`, the mod is enabled, and the game is on build 11004484. In Customization, open **Preview** for the outfit, focus the game window, and then press F8.
+**F6 does nothing.** Confirm `config.toml` and `MikuStage.dll` are in `mods/Miku Interaction Stage`, the mod is enabled, and the game is on build 11004484. In Customization, open **Preview** for the outfit, focus the game window, and then press F6.
 
 **An imported outfit has fewer interactions.** Check the active outfit and its rig. The automatic fitting needs a compatible mesh and bones. Use **F7** or **Shift+F7** to inspect the settings for the active outfit or model.
 

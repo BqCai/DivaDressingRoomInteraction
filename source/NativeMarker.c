@@ -98,7 +98,7 @@ static const char shader[] =
     "}\n";
 
 typedef struct { float viewport[4], mouse[4], mode[4]; } Parameters;
-enum { GUIDE_WIDTH=355, GUIDE_HEIGHT=149, TORSO_GUIDE_HEIGHT=217, GUIDE_ROW=34 };
+enum { GUIDE_WIDTH=390, GUIDE_HEIGHT=149, TORSO_GUIDE_HEIGHT=217, GUIDE_ROW=34 };
 static struct {
     ID3D11Device *device;
     ID3D11DeviceContext1 *context;
@@ -112,6 +112,22 @@ static struct {
     ID3D11SamplerState *guide_sampler;
 } draw;
 static BOOL init_attempted;
+static int guide_height[4];
+
+/* Guide language from config.toml: [guide] language = "en" (default), "zh" or "both" */
+static int guide_language(void) {
+    HMODULE self; wchar_t path[MAX_PATH], value[16];
+    if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS|GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                            (LPCWSTR)guide_language,&self)) return 0;
+    DWORD length=GetModuleFileNameW(self,path,MAX_PATH);
+    wchar_t *slash=length && length<MAX_PATH?wcsrchr(path,L'\\'):NULL;
+    if (!slash || (slash-path)+12>=MAX_PATH) return 0;
+    lstrcpyW(slash+1,L"config.toml");
+    GetPrivateProfileStringW(L"guide",L"language",L"en",value,16,path);
+    if (!lstrcmpiW(value,L"zh")) return 1;
+    if (!lstrcmpiW(value,L"both")) return 2;
+    return 0;
+}
 
 static HRESULT compile_shader(const char *entry, const char *profile, ID3DBlob **output) {
     ID3DBlob *errors = NULL;
@@ -124,18 +140,23 @@ static HRESULT compile_shader(const char *entry, const char *profile, ID3DBlob *
 }
 
 static void create_guide(bool torso, bool skirt) {
+    /* PV / VR controls; torso guides add the outfit-settings row, skirt guides the hem row */
     static const wchar_t *const lines[][2]={
-        {L"脸颊　按住捏拉 · 右键 / T 轻戳", L"Cheek  Hold and drag · Right click / T toggles poke"},
-        {L"头顶　慢拖抚摸 · 停约 0.7 秒握住", L"Crown  Stroke slowly · Hold still to grip"},
-        {L"拖动头顶　左右带动 · 向上推 / 向下拉", L"Drag crown  Side to side · Up pushes / down pulls"},
-        {L"嘴唇　按住亲吻 · F8 退出 · F9 隐藏提示", L"Lips  Hold to kiss · F8 exit · F9 hide guide"},
-        {L"胸部　按住轻拖 · 增加好感度", L"Chest  Hold and drag gently · Gain affinity"},
-        {L"F7 衣装设置 · Shift+F7 骨骼映射", L"F7 Outfit settings · Shift+F7 Bone mapping"},
-        {L"裙边　点按提放 · 按住轻拖 · F10 小窗", L"Hem  Click or drag · F10 toggles inset"}
+        {L"\u5de6\u952e\u62d6\u52a8\u3000\u6293\u63e1\uff1a\u624b\u811a\u3001\u5934\u3001\u5934\u53d1\u3001\u8863\u7269", L"Left drag  Grab: arms, legs, head, hair, cloth"},
+        {L"\u80f8 / \u80cc = \u503e\u659c\u8eab\u4f53 · \u9acb\u90e8 = \u62c9\u52a8\u9aa8\u76c6", L"Chest / back = lean · Hips = pull the pelvis"},
+        {L"\u53f3\u952e\u3000\u5207\u6362\u6233\u6a21\u5f0f · \u6309\u4f4f\u5de6\u952e = \u6233", L"Right click  Poke mode · Left hold = poke"},
+        {L"VR\u3000\u63e1\u6301\u952e = \u6293\u63e1 · \u6273\u673a = \u6233", L"VR  Grip = grab · Trigger = poke"},
+        {L"F6 \u9000\u51fa · F5 \u9690\u85cf\u63d0\u793a · P \u65f6\u505c · T \u6362\u89d2\u8272", L"F6 exit · F5 hide guide · P freeze · T next character"},
+        {L"F7 \u670d\u88c5\u8bbe\u7f6e · Shift+F7 \u9aa8\u9abc\u6620\u5c04", L"F7 Outfit settings · Shift+F7 Bone mapping"},
+        {L"\u88d9\u8fb9\u3000\u70b9\u6309\u63d0\u653e · \u6309\u4f4f\u8f7b\u62d6 · F10 \u5c0f\u7a97", L"Hem  Click or drag · F10 toggles inset"}
     };
-    int row_count=torso?6:4;
+    int row_count=torso?6:5;
     int index=torso+2*skirt;
-    int height=(torso?TORSO_GUIDE_HEIGHT:GUIDE_HEIGHT)+skirt*GUIDE_ROW;
+    static int language=-1;
+    if (language<0) language=guide_language();
+    int row_h=language==2?GUIDE_ROW:21;
+    int height=13+(row_count+skirt)*row_h;
+    guide_height[index]=height;
     BITMAPINFO bitmap={.bmiHeader={.biSize=sizeof(BITMAPINFOHEADER),.biWidth=GUIDE_WIDTH,
         .biHeight=-height,.biPlanes=1,.biBitCount=32,.biCompression=BI_RGB}};
     HDC dc=CreateCompatibleDC(NULL);
@@ -153,14 +174,18 @@ static void create_guide(bool torso, bool skirt) {
         SetBkMode(dc,TRANSPARENT);
         for (int i=0;i<row_count+skirt;i++) {
             int line=i<row_count?i:6;
-            RECT row={12,8+i*GUIDE_ROW,GUIDE_WIDTH-8,height};
-            SelectObject(dc,zh);
-            SetTextColor(dc,RGB(255,255,255));
-            DrawTextW(dc,lines[line][0],-1,&row,DT_SINGLELINE|DT_NOPREFIX);
-            row.top+=15;
-            SelectObject(dc,en);
-            SetTextColor(dc,RGB(184,184,184));
-            DrawTextW(dc,lines[line][1],-1,&row,DT_SINGLELINE|DT_NOPREFIX);
+            RECT row={12,8+i*row_h,GUIDE_WIDTH-8,height};
+            if (language!=0) {
+                SelectObject(dc,zh);
+                SetTextColor(dc,RGB(255,255,255));
+                DrawTextW(dc,lines[line][0],-1,&row,DT_SINGLELINE|DT_NOPREFIX);
+                row.top+=15;
+            }
+            if (language!=1) {
+                SelectObject(dc,en);
+                SetTextColor(dc,language==0?RGB(255,255,255):RGB(184,184,184));
+                DrawTextW(dc,lines[line][1],-1,&row,DT_SINGLELINE|DT_NOPREFIX);
+            }
         }
         GdiFlush();
         uint8_t mask[GUIDE_WIDTH*(TORSO_GUIDE_HEIGHT+GUIDE_ROW)];
@@ -294,8 +319,7 @@ bool native_marker_draw(void *swap_chain,const TouchOverlay *overlay) {
     if (overlay->detail) draw_detail(ctx,w,h,overlay->detail,overlay->detail_aspect);
     ID3D11ShaderResourceView *guide=draw.guide[overlay->torso_help+2*overlay->skirt_help];
     if (overlay->help && guide && draw.guide_sampler) {
-        float height=(overlay->torso_help?TORSO_GUIDE_HEIGHT:GUIDE_HEIGHT)+
-            overlay->skirt_help*GUIDE_ROW;
+        float height=(float)guide_height[overlay->torso_help+2*overlay->skirt_help];
         float scale=params.viewport[2];
         params.mouse[0]=(18.f+GUIDE_WIDTH*.5f)*scale;
         params.mouse[1]=h-(17.f+height*.5f)*scale;

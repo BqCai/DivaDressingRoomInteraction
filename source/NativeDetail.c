@@ -293,13 +293,14 @@ static void process_color(void *render, void *context, RenderTexture **source) {
     tone_map(render,context,source);
 }
 
+void mis_diag(const char *fmt, ...);
 void native_detail_init(uint8_t *image) {
     const uint8_t prologue[]={0x40,0x55,0x41,0x54,0x41,0x55,0x41,0x56,0x41,0x57};
     const uint8_t tone_prologue[]={0x48,0x8b,0xc4,0x48,0x89,0x58,0x20,0x55};
     if (memcmp(image+DISPLAY_DRAW,prologue,sizeof(prologue))!=0 ||
         memcmp(image+OPAQUE_DRAW_RETURN-5,"\xe8\x08\x13\xf8\xff",5)!=0 ||
         memcmp(image+TONE_MAP,tone_prologue,sizeof(tone_prologue))!=0 ||
-        memcmp(image+TONE_MAP_RETURN-5,"\xe8\x48\xde\xff\xff",5)!=0) return;
+        memcmp(image+TONE_MAP_RETURN-5,"\xe8\x48\xde\xff\xff",5)!=0) { mis_diag("detail_init: prologue mismatch (detail inset disabled)"); return; }
     if (MH_CreateHook(image+DISPLAY_DRAW,draw_scene,(void **)&display_draw)!=MH_OK ||
         MH_CreateHook(image+TONE_MAP,process_color,(void **)&tone_map)!=MH_OK) return;
     game_image=image;

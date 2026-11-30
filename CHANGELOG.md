@@ -1,5 +1,25 @@
 # Changelog / 更新记录
 
+## PV edition (2026-11-30)
+
+- Interaction in PV playback on the character locked by FreeCamVR, including while the scene is frozen (FreeCamVR P / right B).
+- VR hands via FreeCamVR (`FreeCamVR_GetHands`): grip grabs, trigger pokes; the grabbing hand sticks to the grabbed bone.
+- Grab anywhere: two-bone IK for arms and legs (hinged knees / elbows, hip limits), whole-limb aim, chest / back lean, hip drag with planted feet; hair and cloth chains.
+- Pokes anywhere on the body: per-part softness, membrane-over-fat dent profile, finger-shaped groove for oblique pokes, skin shear and pile-up, runtime subdivision of coarse meshes, finger collision.
+- Joint positions from the motion skeleton when a costume skin lacks them; costume extra bones follow their parent links from the skin ex data.
+- All poke parameters in `config.toml` `[poke]`, reloaded while playing.
+- Toggle key F8 -> F6.
+
+## PV 版（2026-11-30）
+
+- 可在 PV 播放中与 FreeCamVR 锁定的角色互动，场景时停时也可以（FreeCamVR 的 P / 右手 B）。
+- 通过 FreeCamVR 支持 VR 手：握持键抓握，扳机戳；抓握的手固定在被抓的骨骼上。
+- 全身可抓：手臂和腿用双骨骼 IK（膝 / 肘铰链，髋关节限位），整条肢体指向，胸 / 背倾斜，拖动髋部时脚保持着地；头发和衣物链。
+- 全身可戳：分部位软硬，膜下脂肪凹陷形状，斜戳的手指形凹槽，皮肤剪切和堆起，粗糙网格运行时细分，手指碰撞。
+- 服装蒙皮缺少关节时从动作骨骼取关节位置；服装额外骨骼按蒙皮扩展数据的父子关系跟随。
+- 戳的参数全部放在 `config.toml` 的 `[poke]`，游戏中修改即时重新读取。
+- 开关键 F8 -> F6。
+
 ## v0.13.8
 
 - The GitHub edition includes the native dressing-room plugin, bilingual guides, and English-named setting examples.

@@ -1,0 +1,65 @@
+
+# ---- poke settings: edit and save while interacting, applied within about 1 s ----
+# Note: no comments after a value; put comments on their own line
+[poke]
+# full dent depth (mouse click / VR fingertip fully in), mm
+depth_mm = 12
+# averaging radius of the dent centre while the fingertip slides, mm; larger = smoother, less detail
+track_sigma_mm = 9
+# how fast the dent centre follows the finger (per second); smaller = smoother but laggier
+track_smooth = 28
+# fingertip radius, mm: sets the dent size (contact radius ~ sqrt(tip radius x depth))
+tip_radius_mm = 7
+# slight raised rim around the dent, as a fraction of the depth (0 = none)
+bulge = 0.03
+# drag / oblique poke: how far the skin is carried by the finger before it slips, mm
+shear_max_mm = 6
+# oblique poke: share of the push along the skin turned into drag (pushing along the finger piles skin up ahead)
+push_shear = 0.6
+# strength of the pile-up ahead / stretch behind while dragged
+shear_bulge = 0.6
+# mouse poke: angle of the finger into the skin (90 = straight in; smaller = flatter)
+finger_angle_deg = 40
+# thickness (radius) of the drawn finger, mm: skin inside it is pushed out to avoid clipping
+finger_thickness_mm = 8
+# subcutaneous fat push-back: decay length of the sag around the dent = fat_spread x the part's radius_mm
+# larger = thicker, softer fat: a wide, gentle dimple touching only the fingertip; smaller = skin wraps the finger
+fat_spread = 0.45
+# runtime subdivision: triangles near the poke are split down to this edge length, mm (0 = off)
+refine_edge_mm = 2.5
+# how much the split surface is rounded along the normals, 0 = flat, 1 = roundest
+refine_round = 0.6
+# per body part: soft = depth multiplier (x depth_mm); radius_mm = range of the surrounding sag (reaches ~2.5x)
+finger_soft = 0.06
+finger_radius_mm = 8
+hand_soft = 0.15
+hand_radius_mm = 12
+foot_soft = 0.15
+foot_radius_mm = 14
+breast_soft = 1.4
+breast_radius_mm = 35
+belly_soft = 0.9
+belly_radius_mm = 30
+chest_soft = 0.6
+chest_radius_mm = 28
+thigh_soft = 1.0
+thigh_radius_mm = 30
+knee_soft = 0.3
+knee_radius_mm = 16
+shin_soft = 0.45
+shin_radius_mm = 20
+upper_arm_soft = 0.7
+upper_arm_radius_mm = 22
+forearm_soft = 0.45
+forearm_radius_mm = 18
+neck_soft = 0.35
+neck_radius_mm = 18
+cheek_mouth_soft = 0.9
+cheek_mouth_radius_mm = 20
+eye_nose_soft = 0.2
+eye_nose_radius_mm = 12
+skull_soft = 0.2
+skull_radius_mm = 15
+# clothes, hair, everything else
+other_soft = 0.6
+other_radius_mm = 22
