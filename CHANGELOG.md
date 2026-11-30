@@ -1,5 +1,10 @@
 # Changelog / 更新记录
 
+## v0.16.1
+
+- Added the 274-outfit arcade pose index and a Windows launcher for local pose installation. The interaction DLL is identical to v0.16.0.
+- 新增 274 套街机衣装姿势索引及 Windows 导入入口。互动 DLL 与 v0.16.0 相同。
+
 ## v0.16.0
 
 - Integrated dressing-room outfit poses, per-outfit pose saves, neck corrections, and the F10 inset fix with the PV and VR edition.

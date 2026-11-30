@@ -86,15 +86,9 @@ def pack(name, payload):
             struct.pack('>3I', header_size + 8, len(packed), len(payload)) + packed)
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('arcade_rob', type=Path)
-    parser.add_argument('steam_rob', type=Path)
-    parser.add_argument('output', type=Path)
-    args = parser.parse_args()
-
-    arcade, arcade_bones = load_index(args.arcade_rob)
-    steam, steam_bones = load_index(args.steam_rob)
+def prepare(arcade_rob, steam_rob, output):
+    arcade, arcade_bones = load_index(arcade_rob)
+    steam, steam_bones = load_index(steam_rob)
     if not arcade_bones or arcade_bones != steam_bones:
         raise ValueError('Arcade and Steam motion bone tables differ')
     steam_names = dict(steam)
@@ -103,7 +97,7 @@ def main():
 
     name = MOTION_NAME + '.bin'
     archive = MOTION_NAME + '.farc'
-    payload = unpack(args.arcade_rob / archive, name)
+    payload = unpack(arcade_rob / archive, name)
     aligned = align_motions(payload, arcade, steam)
     # The order lets the plugin verify the running database before using the archive.
     order = ','.join(str(motion_id) for motion_id, _ in steam)
@@ -119,11 +113,71 @@ def main():
         frames_by_id[motion_id] = frame_count - 1
     frames = '\n'.join(f'{name}={frames_by_id[motion_id]}' for name, motion_id in sorted(outfit_names.items()))
 
-    args.output.mkdir(parents=True, exist_ok=True)
-    (args.output / archive).write_bytes(pack(name, aligned))
-    (args.output / 'index.ini').write_text(
+    output.mkdir(parents=True, exist_ok=True)
+    (output / archive).write_bytes(pack(name, aligned))
+    (output / 'index.ini').write_text(
         f'[Selector]\nOrder={order}\n\n[Outfits]\n{outfits}\n\n[Frames]\n{frames}\n', encoding='ascii')
     print(f'{len(arcade)} arcade motions, {len(steam)} Steam slots, {len(outfit_names)} direct outfit matches')
+    print(f'Pose files: {output}')
+
+
+def choose_sources(mod_dir):
+    try:
+        import tkinter
+        from tkinter import filedialog
+    except ImportError as exc:
+        raise ValueError('Folder selection requires Python with Tkinter. See BUILD.md for the command line.') from exc
+
+    window = tkinter.Tk()
+    window.withdraw()
+    try:
+        arcade = filedialog.askdirectory(
+            parent=window, title='Arcade Future Tone: select the game folder or its rom/rob folder')
+        if not arcade:
+            return None
+        arcade_rob = Path(arcade)
+        if (arcade_rob / 'rom' / 'rob').is_dir():
+            arcade_rob = arcade_rob / 'rom' / 'rob'
+
+        steam_rob = mod_dir.parent.parent / 'rom' / 'rob'
+        if not (steam_rob / 'mot_db.farc').is_file():
+            selected = filedialog.askdirectory(
+                parent=window, title='Steam Mega Mix+: select the folder containing Steam mot_db.farc')
+            if not selected:
+                return None
+            steam_rob = Path(selected)
+        return arcade_rob, steam_rob
+    finally:
+        window.destroy()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--install', action='store_true', help='choose local game files and install beside the mod')
+    parser.add_argument('arcade_rob', type=Path, nargs='?')
+    parser.add_argument('steam_rob', type=Path, nargs='?')
+    parser.add_argument('output', type=Path, nargs='?')
+    args = parser.parse_args()
+    paths = (args.arcade_rob, args.steam_rob, args.output)
+
+    try:
+        if args.install:
+            if any(paths):
+                parser.error('--install opens a folder picker and takes no positional paths')
+            mod_dir = Path(__file__).resolve().parent.parent
+            if not (mod_dir / 'MikuStage.dll').is_file():
+                raise ValueError('Extract the mod folder before running Install-Arcade-Poses.cmd.')
+            sources = choose_sources(mod_dir)
+            if sources is None:
+                print('Pose installation cancelled.')
+                return
+            prepare(*sources, mod_dir / 'selector-poses')
+        else:
+            if not all(paths):
+                parser.error('provide both rom/rob directories and an output directory, or use --install')
+            prepare(*paths)
+    except (OSError, ValueError, struct.error) as exc:
+        parser.exit(1, f'Could not install arcade poses: {exc}\n')
 
 
 if __name__ == '__main__':

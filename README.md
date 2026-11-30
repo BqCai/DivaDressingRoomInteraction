@@ -1,4 +1,4 @@
-# Miku Dressing Room and PV Interaction 0.16.0
+# Miku Dressing Room and PV Interaction 0.16.1
 
 **Windows x64 · Steam build 11004484**
 
@@ -112,7 +112,7 @@ Interaction mode uses Future Tone lighting and the dressing-room background. The
 
 Press **F5** to toggle the control guide. Press **F6** or **Esc** to leave interaction mode. On Teto's default outfit, **F10** independently toggles the lower-right inset. The inset uses the game's lighting, color processing and bloom with its own low camera.
 
-**Page Down** and **Page Up** cycle outfit poses. **Ctrl+Page Down** saves the current pose for the outfit. Exiting restores the entry pose. Without FreeCamVR, P and Shift+P also cycle poses and Ctrl+P saves. You can [prepare optional arcade poses](BUILD.md#optional-arcade-outfit-poses--可选街机衣装姿势) from your own game files.
+**Page Down** and **Page Up** cycle outfit poses. **Ctrl+Page Down** saves the current pose for the outfit. Exiting restores the entry pose. Without FreeCamVR, P and Shift+P also cycle poses and Ctrl+P saves. The ZIP includes the 274-outfit arcade pose index and `Install-Arcade-Poses.cmd`. Run it from the extracted mod folder to install motion data from your own game files. See the [arcade pose setup](BUILD.md#optional-arcade-outfit-poses--可选街机衣装姿势).
 
 Slow head pats, sustained interaction and holding Teto's raised hem can increase affinity. The cap is **100**, and progress is saved in `affinity.ini`. Teto blushes and gives a shy smile while holding the pose.
 

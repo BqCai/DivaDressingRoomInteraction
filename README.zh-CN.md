@@ -1,4 +1,4 @@
-# 歌姬互动换装与 PV 互动 0.16.0
+# 歌姬互动换装与 PV 互动 0.16.1
 
 **Windows x64 · Steam build 11004484**
 
@@ -122,7 +122,7 @@ VR 中画出来的手会固定在抓住的位置上（肢体跟不过来时不�
 
 **F5** 开关左下角的说明。**F6** 或 **Esc** 退出互动。
 
-**Page Down** 向前、**Page Up** 向后切换衣装姿势，**Ctrl+Page Down** 为当前衣装保存。退出时恢复进入前的姿势。未安装 FreeCamVR 时也可用 P、Shift+P 和 Ctrl+P。可选的[街机姿势生成方式](BUILD.md#optional-arcade-outfit-poses--可选街机衣装姿势)使用你本机已有的游戏文件。
+**Page Down** 向前、**Page Up** 向后切换衣装姿势，**Ctrl+Page Down** 为当前衣装保存。退出时恢复进入前的姿势。未安装 FreeCamVR 时也可用 P、Shift+P 和 Ctrl+P。ZIP 附带 274 套衣装的街机姿势索引和 `Install-Arcade-Poses.cmd`。解压后可运行它，从自己的游戏文件生成动作包。详见[街机姿势安装](BUILD.md#optional-arcade-outfit-poses--可选街机衣装姿势)。
 
 卸载时，把整个 `Miku Interaction Stage` 文件夹移出 `mods`。可以先备份好感度文件 `affinity.ini`。
 

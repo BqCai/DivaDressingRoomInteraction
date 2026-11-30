@@ -16,10 +16,22 @@ For a local install, copy `MikuStage.dll` and `config.toml` to `mods/Miku Intera
 
 ## Optional arcade outfit poses / 可选街机衣装姿势
 
-With Python 3, run the following using the `rom/rob` directories from your own Arcade Future Tone and Steam installations. The game animations stay on your computer. The mod can use the Steam preview poses without this step.
+The ZIP ships the 274-outfit index. The motion archive is built on your own computer from these inputs.
 
-使用 Python 3，把你自己安装的街机 Future Tone 和 Steam 版的 `rom/rob` 目录作为输入。完成后把生成的 `selector-poses` 目录放在 Mod 的 DLL 旁。跳过此步骤仍可使用 Steam 原有的预览姿势。
+- Arcade Future Tone: `mot_db.farc` and `mot_ALL_SELECTOR_POSE.farc` from its `rom/rob` folder.
+- Steam Mega Mix+: `mot_db.farc`. If it is still inside `diva_main.cpk`, use a CPK tool to export `rom_switch/rom/rob/mot_db.farc` to a folder of your choice.
+
+With Python 3 installed, close the game and double-click `Install-Arcade-Poses.cmd` in the extracted mod folder. Pick the Arcade folder when prompted. If the loose Steam database is unavailable beside the game, select the folder containing the exported Steam database. On success, both files will be under `selector-poses` beside `MikuStage.dll`. The Steam preview poses remain available without this step.
+
+安装包附带 274 套衣装的索引。动作包使用以下文件在本机生成。
+
+- 街机 Future Tone 的 `rom/rob` 下的 `mot_db.farc` 和 `mot_ALL_SELECTOR_POSE.farc`。
+- Steam Mega Mix+ 的 `mot_db.farc`。若该文件仍在 `diva_main.cpk` 里，可用 CPK 工具将 `rom_switch/rom/rob/mot_db.farc` 导出到自己选定的文件夹。
+
+安装 Python 3，退出游戏，从解压后的 Mod 目录双击 `Install-Arcade-Poses.cmd`。先选择街机目录。若 Steam 游戏目录中没有散装动作数据库，再选择刚导出的 Steam 数据库文件夹。成功后，两个文件会写入 DLL 旁的 `selector-poses`。跳过导入也可使用 Steam 原有的预览姿势。
+
+You can also run the command below and choose an output folder. / 也可以用下面的命令指定输入和输出目录。
 
 ```powershell
-python .\source\prepare-arcade-poses.py <arcade-rom-rob> <steam-rom-rob> selector-poses
+python .\source\prepare-arcade-poses.py "D:\Arcade\rom\rob" "D:\SteamMotionDatabase" ".\selector-poses"
 ```

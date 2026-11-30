@@ -1,7 +1,7 @@
 enabled = true
 name = "Miku Dressing Room Interaction / 歌姬互动换装"
 description = "Press F6 in outfit preview (or in PV with FreeCamVR) to toggle interaction. / 换装预览中（或配合 FreeCamVR 在 PV 中）按 F6 开关互动。"
-version = "0.16.0"
+version = "0.16.1"
 include = ["."]
 dll = ["MikuStage.dll"]
 
