@@ -1,30 +1,104 @@
-# Miku Dressing Room Interaction
+# Timestop & Interaction
 
-**v0.13.8 · Windows x64 · Steam build 11004484**
+**PV edition of [Miku Dressing Room Interaction](https://github.com/BqCai/DivaDressingRoomInteraction) · Windows x64 · Steam build 11004484**
 
-[Download the install ZIP](https://github.com/BqCai/DivaDressingRoomInteraction/releases/download/v0.13.8/Miku-Dressing-Room-Interaction-0.13.8.zip) · [Release notes](https://github.com/BqCai/DivaDressingRoomInteraction/releases/tag/v0.13.8) · [简体中文说明](README.zh-CN.md)
+[Download (Releases)](https://github.com/Zaknafein-rgb/DivaDressingRoomInteraction/releases) · [简体中文说明](README.zh-CN.md)
 
-Enter an interactive preview from the dressing room in *Hatsune Miku: Project DIVA Mega Mix+*. The mod uses the game's Future Tone lighting, background, character models, and physics. It adds mouse gestures, outfit-specific actions, and persistent affinity.
+Interact with characters **during PVs** in *Hatsune Miku: Project DIVA Mega Mix+*: grab and pose arms, legs, head, torso, hair and cloth, and poke the body with a finger. Freeze time with FreeCamVR while you interact. Also works in VR.
 
-## PV edition (`timestop-interaction` branch)
+The release download contains two mods that work together:
 
-This branch also lets you interact with characters **during PVs**. It needs the FreeCamVR mod (distributed separately): lock the camera onto a character with **F8**, optionally freeze the scene with **P**, then press **F6**.
-
-| Mouse | Action |
+| Folder | What it does |
 | --- | --- |
-| Left drag on the body | Grab: arms and legs (IK), head, hair and cloth chains; chest / back leans the torso; hips pull the pelvis with the feet planted |
-| Right click | Toggle poke mode; then hold the left button to poke |
+| `Miku Interaction Stage` | This repository: the interaction mod (grab, poke). The original dressing-room features are kept, see below. |
+| `FreeCamVR` | Free camera for PVs: locks onto a character and **freezes time** (the scene stops, the camera and VR keep running). Its source code is in the release download (`FreeCamVR/src`). |
 
-Poke feel (depth, softness per body part, fat push-back, mesh subdivision) is set in the `[poke]` section of `config.toml` and reloads while playing. The on-screen guide language is set in `[guide]` (`en`, `zh` or `both`). Only the character FreeCamVR is locked onto reacts. Also works in VR.
+## Install
 
-## Requirements
+1. Install [DivaModLoader](https://github.com/blueskythlikesclouds/DivaModLoader).
+2. Download the release and copy both folders into the game's `mods` folder.
+3. For VR: install divaVR and its OpenXR runtime setup (Quest Link / Air Link / Virtual Desktop) as usual. FreeCamVR reads the controllers through the same OpenXR session.
+   divaVR is **not included** here: it is a third-party mod distributed on Discord (https://discord.gg/lewddiva), without a license that allows redistribution. Get it there.
+   Recommended divaVR setting together with FreeCamVR's default `vr_render_scale = 1.3` (in `divaVR/config.toml`; the original -50 is for render scale 1.0, scale it with the render scale):
+
+   ```toml
+   eye_offset = -65.0
+   ```
+
+Known conflicts: mods that replace the character render path (e.g. *X Song Pack*) stop the interaction from seeing the character; disable them. Face-mesh mods such as *Blushing Accessory* can tear when the face is deformed.
+
+## Quick start (PV)
+
+1. Start a PV. Press **F8** (FreeCamVR) to lock the camera onto a character; **T** switches to the next character.
+2. Press **P** to freeze the scene (optional; everything also works while the PV plays).
+3. Press **F6** to start interacting with the locked character. **F6** / **Esc** ends it.
+
+## Controls
+
+### FreeCamVR
+
+| Keyboard | Quest | Action |
+| --- | --- | --- |
+| F8 | right A | camera lock on / off |
+| T or F10 | right stick click | next character |
+| P | right B | freeze / unfreeze time |
+| W / S | left stick up / down | closer / farther |
+| A / D | stick left / right | circle around the character |
+| Space / Ctrl | Y / X | higher / lower |
+| arrow keys | | turn / pitch |
+| right mouse drag | | look around (desktop, off while interacting) |
+| Z / X | | zoom; in VR: world scale bigger / smaller |
+| F9 | | reset |
+
+All keys can be changed in `FreeCamVR/config.toml`.
+
+### Miku Interaction Stage
+
+| Mouse / keyboard | VR | Action |
+| --- | --- | --- |
+| F6 | | start / stop interaction |
+| F5 | | hide / show the guide |
+| left drag on the body | grip (squeeze) | **grab**: forearm / shin = two-bone IK, upper arm / thigh = whole limb, head, hair / cloth chains, chest / back = lean, hips = pull the pelvis (feet stay planted) |
+| right click | | toggle **poke** mode for the left button |
+| left hold (poke mode) | trigger, fingertip on the skin | **poke**; drag to slide the dent; depth follows how far the fingertip goes in (VR) |
+
+In VR the drawn hand sticks to whatever it grabs (it no longer sinks into the body when the limb cannot follow), and the poking finger stops at the bottom of the dent.
+
+Only the character FreeCamVR is locked onto reacts; switch characters with T / right stick click.
+
+## Tuning the poke
+
+`Miku Interaction Stage/config.toml`, section `[poke]`. Edit and save while interacting; changes apply within about a second. Every key is commented. The main ones:
+
+| Key | Effect |
+| --- | --- |
+| `depth_mm` | full dent depth |
+| `tip_radius_mm`, `finger_thickness_mm` | fingertip size / finger thickness (anti-clipping) |
+| `fat_spread` | how soft and wide the dent is (fat pushing back) |
+| `<part>_soft`, `<part>_radius_mm` | per body part: depth multiplier and reach (finger, hand, foot, breast, belly, chest, thigh, knee, shin, upper_arm, forearm, neck, cheek_mouth, eye_nose, skull, other) |
+| `shear_max_mm`, `push_shear`, `shear_bulge` | skin carried by a dragging / oblique finger, pile-up ahead and stretch behind |
+| `finger_angle_deg` | mouse poke: angle of the finger into the skin |
+| `refine_edge_mm` | runtime subdivision of coarse meshes around the dent (0 = off) |
+
+## Notes
+
+- `MikuStage.log` (interaction) and `FreeCamVR.log` explain most problems: which joints were found, what was grabbed, poke timings.
+- Costumes with unusual skeletons are handled through the motion skeleton and the costume's own parent links; if a part still stays behind, the log line `ex parents: …` / `actor items …` shows why.
+- Freeze works with or without the High Frame Rate mod. Without it, the game's frame limiter would wait forever on the frozen clock; FreeCamVR detects that wait (the picture pauses for about a quarter of a second once) and gives that one call site real time. The log line `[freeze] rendering stalled … (real time)` shows it. If rendering still stops for 1.5 s, the freeze is released automatically.
+- Build instructions: [BUILD.md](BUILD.md). FreeCamVR's source is in the release download.
+
+## Dressing room (original features)
+
+Enter an interactive preview from the dressing room in *Hatsune Miku: Project DIVA Mega Mix+*. The mod uses the game's Future Tone lighting, background, character models, and physics. It adds mouse gestures, outfit-specific actions, and persistent affinity. In this edition the toggle key is **F6** (was F8) and the guide toggle is **F5**.
+
+### Requirements
 
 | Component | Required for |
 | --- | --- |
 | Steam edition of *Hatsune Miku: Project DIVA Mega Mix+*, Windows x64, build **11004484** | All features. [Steam store](https://store.steampowered.com/app/1761390/Hatsune_Miku_Project_DIVA_Mega_Mix/) |
 | DivaModLoader | All features. Install the loader in the game directory first. [DivaModLoader](https://github.com/blueskythlikesclouds/DivaModLoader) |
 
-## Install and play
+### Install and play
 
 1. Exit the game. Download the ZIP linked above and extract the entire `Miku Interaction Stage` folder into the game's `mods` directory. Check for `mods/Miku Interaction Stage/config.toml` and `mods/Miku Interaction Stage/MikuStage.dll`. When updating, back up `affinity.ini` and `interaction-settings`, then move the old mod directory out of `mods`. Restore your backups after installing the new version.
 2. Start the game with DivaModLoader. If you use a custom `priority` list, include `Miku Interaction Stage`.
@@ -46,7 +120,7 @@ Slow head pats, sustained interaction and holding Teto's raised hem can increase
 
 To uninstall, move the `Miku Interaction Stage` folder out of `mods`. Back up `affinity.ini` to keep your progress.
 
-## Outfit settings and character rigs
+### Outfit settings and character rigs
 
 Compatible outfits for Miku, Luka, MEIKO, Teto and Haku are fitted automatically. The mod derives contact points from the outfit mesh. When it cannot locate a compatible contact surface, the other available gestures still work.
 
@@ -65,17 +139,17 @@ Older settings in Chinese-named folders still load. If an older file exists, the
 
 Outfit-level bone settings take precedence over character-level settings. Existing `interaction-rigs.ini` entries are supported as defaults for the matching outfit or rig.
 
-## Outfit extensions
+### Outfit extensions
 
 An outfit extension can include [`source/OutfitExtension.h`](source/OutfitExtension.h) and register with `MikuInteractionSetOutfitCallback` from `MikuStage.dll`. The callback receives outfit entry, frame, and exit events. Use `outer_object` to dispatch by outfit. Register from the game thread, use the event data within the callback, and unregister on the same thread before unloading your DLL.
 
-## FAQ
+### FAQ
 
 **F6 does nothing.** Confirm `config.toml` and `MikuStage.dll` are in `mods/Miku Interaction Stage`, the mod is enabled, and the game is on build 11004484. In Customization, open **Preview** for the outfit, focus the game window, and then press F6.
 
 **An imported outfit has fewer interactions.** Check the active outfit and its rig. The automatic fitting needs a compatible mesh and bones. Use **F7** or **Shift+F7** to inspect the settings for the active outfit or model.
 
-## Build from source
+### Build from source
 
 Use Windows x64, PowerShell, and [Zig](https://ziglang.org/download/). From the repository root run:
 
@@ -86,6 +160,9 @@ Use Windows x64, PowerShell, and [Zig](https://ziglang.org/download/). From the 
 Pass `-Zig 'C:\path\to\zig.exe'` if Zig is outside `PATH`. The build writes `MikuStage.dll` to the repository root. See [BUILD.md](BUILD.md) for the build environment and files.
 
 ## License and credits
+
+Timestop & Interaction is a fork of BqCai's Miku Dressing Room Interaction; the PV / VR additions are listed in [CHANGELOG.md](CHANGELOG.md).
+
 
 The original source, build tools, and documentation are available under the [MIT License](LICENSE), copyright © 2026 BqCai and contributors. This is an independent fan mod. The game and its assets, character rights, and third-party content remain with their respective rights holders. See [Copyright and third-party notices](THIRD-PARTY-NOTICES.md) for attributions and the scope of the license.
 
